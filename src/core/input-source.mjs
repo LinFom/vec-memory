@@ -40,19 +40,37 @@ export function canonicalSources(root) {
   }
   return [...byChat].map(([chatKey,messages])=>({chatKey,messages}));
 }
+const vocabularyInputs = new WeakMap();
+
+function collectVocabularyInputs(rows) {
+  let snapshot = vocabularyInputs.get(rows);
+  if (!snapshot || snapshot.length > rows.length) {
+    snapshot = {length:0,ids:new Set(),start:Infinity,end:0};
+    vocabularyInputs.set(rows, snapshot);
+  }
+  for (let index = snapshot.length; index < rows.length; index++) {
+    const message = rows[index];
+    snapshot.ids.add(message.actorId);
+    for (const id of message.mentions || []) snapshot.ids.add(id);
+    snapshot.start = Math.min(snapshot.start, message.timestamp);
+    snapshot.end = Math.max(snapshot.end, message.timestamp);
+  }
+  snapshot.length = rows.length;
+  return snapshot;
+}
+
 export function canonicalVocabulary(root, previous=[]) {
   const rows=canonicalMessages(root), map=new Map(previous.map(e=>[e.id,{...e,surface:[...(e.surface||[])],aliases:[...(e.aliases||[])]}]));
   for(const e of canonicalEntities(root)) map.set(e.id,{id:e.id,kind:e.kind||'person',surface:[e.displayName,...(e.surfaces||[])].filter(Boolean),aliases:e.aliases||[]});
   const aliases=new Map();for(const e of map.values())for(const a of e.aliases)if(!aliases.has(a))aliases.set(a,e);
-  for(const m of rows) {
-    for(const id of [m.actorId,...(m.mentions||[])]) {
-      if(map.has(id)) continue;
-      const known=aliases.get(id)||(/^\d+$/.test(id)?map.get(`qq:${id}`):null);
-      if(known) {if(!known.aliases.includes(id))known.aliases.push(id);aliases.set(id,known);}
-      else map.set(id,{id,kind:'person',surface:[],aliases:[]});
-    }
+  const observed = collectVocabularyInputs(rows);
+  for (const id of observed.ids) {
+    if(map.has(id)) continue;
+    const known=aliases.get(id)||(/^\d+$/.test(id)?map.get(`qq:${id}`):null);
+    if(known) {if(!known.aliases.includes(id))known.aliases.push(id);aliases.set(id,known);}
+    else map.set(id,{id,kind:'person',surface:[],aliases:[]});
   }
-  const range=rows.reduce((a,r)=>({start:Math.min(a.start,r.timestamp),end:Math.max(a.end,r.timestamp)}),{start:Infinity,end:0}),start=rows.length?range.start:0,end=range.end;
+  const start=rows.length?observed.start:0,end=observed.end;
   return {entities:[...map.values()],horizon:{start:start?new Date(start).toISOString():null,end:end?new Date(end).toISOString():null,days:(end-start)/86400000,messages:rows.length},identity:{source:'protocol',selfId:null},stats:{messages:rows.length,entities:map.size,source:'protocol'}};
 }
 

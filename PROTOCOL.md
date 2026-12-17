@@ -8,9 +8,13 @@
 
 旧 `/api/vec` 路由仅作为内部兼容实现保留，不是新项目的接入接口。
 
-## 0.32.1：自动线索与主动查询
+## 0.35.0：自动线索与主动查询
 
-`recall` 可传 `purpose:"automatic"` 或 `purpose:"query"`。自动模式在整个响应（包括显式共享空间）中合计最多返回两条关键词命中的人物印象或档案字段，空查询或无匹配不填充人物档案；每条带 `matchMethod:"keyword"`。其他记忆层沿用原规则。主动查询保留完整检索路径，省略 purpose 保持兼容行为。
+V1 的 recall 支持 purpose=automatic 自动提示和 purpose=query 主动查阅。服务声明 contextual-recall 时，可以附加 context，提供 speakerId、mentions、turnText 以及至多四条 previous 消息，每条包含 role 和 text。新协议按问题和前文筛选，默认最多三条，历史与印象类最多五条，详细回顾最多八条。limit 仍可进一步缩减。旧自然召回不带 context 时最多三条。actorIds 用于显式指定目标，所有字段均不授予额外访问权。
+
+preview=true 用于诊断对照，跳过提醒、不发放采用回执。displayOnly=true 只为到期提醒保留回执。debug=true 可查看焦点、候选数、检索模式与排序说明。不要把诊断正文写入公共日志。
+
+temporal-memory 复用本人原话写入，expiresAt 为可选截止毫秒，exception=true 只保留在历史中。temporal-memory/query 可选 allAttributes=true 查询本场合指定人物的各项状态。continuity-tasks 复用原有待办与修订号。POST coverage 按 scope、from、to 检查待处理和可补录数量，使用左闭右开毫秒区间，最多七天。POST jobs 使用 type=consolidate、scope 与 repair={from,to} 分批补录。对同一区间继续操作时使用新 operationId，传输重试沿用原值。详见 [独立服务协议](docs/standalone-protocol.md)。
 
 查询文本可按已登记、无歧义的姓名或别名定位未发言的人；也可明确传 `actorIds`。不得靠昵称片段合并身份。新空间跨渠道人物档案默认不开放，仅管理员显式配置 `profileCrossScope` 后按既有可见性规则读取，其他渠道的原始来源引用不会随档案返回；空间授权仍需同时满足。
 

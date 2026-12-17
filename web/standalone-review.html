@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>审查台 · 向量记忆库</title>
+<style>
+  :root{
+    --bg:#05070f; --bg-2:#0a0f1d; --panel:rgba(12,18,32,.86);
+    --fg:#e8edf7; --dim:#97a3bb; --dim2:#6b7793;
+    --line:rgba(255,255,255,.10); --line-2:rgba(255,255,255,.18);
+    --accent:#7dd3fc; --ok:#4ade80; --warn:#fbbf24; --bad:#f87171;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  html[data-theme="light"]{
+    --bg:#f4f6fb; --bg-2:#e9edf6; --panel:rgba(255,255,255,.9);
+    --fg:#131a28; --dim:#55617a; --dim2:#7b869b;
+    --line:rgba(0,0,0,.12); --line-2:rgba(0,0,0,.22);
+    --accent:#0369a1; --ok:#15803d; --warn:#b45309; --bad:#b91c1c;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);
+    font:13px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",system-ui,sans-serif;}
+  header{position:sticky;top:0;z-index:8;display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+    padding:11px 16px;background:var(--panel);backdrop-filter:blur(9px);border-bottom:1px solid var(--line);}
+  header h1{margin:0;font-size:14px;font-weight:650;letter-spacing:.2px}
+  header .sub{color:var(--dim2);font-size:11.5px}
+  header .grow{flex:1}
+  .inp,button,select{font:inherit;color:var(--fg);background:var(--bg-2);
+    border:1px solid var(--line-2);border-radius:8px;padding:5px 9px;outline:none}
+  .inp{min-width:120px}
+  .inp:focus,select:focus{border-color:var(--accent)}
+  button{cursor:pointer}
+  button:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  button.primary{border-color:var(--accent);color:var(--accent)}
+  button.danger:hover:not(:disabled){border-color:var(--bad);color:var(--bad)}
+  main{max-width:1240px;margin:0 auto;padding:14px 16px 40px}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-bottom:14px}
+  .card{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:11px 13px}
+  .card .k{font-size:11.5px;color:var(--dim2);letter-spacing:.3px}
+  .card .v{font-size:22px;font-weight:650;font-variant-numeric:tabular-nums;line-height:1.35}
+  .card .n{font-size:11px;color:var(--dim2)}
+  .tabs{display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap}
+  .tab{border:1px solid var(--line);background:transparent;border-radius:999px;padding:4px 13px;font-size:12.5px;color:var(--dim)}
+  .tab.on{border-color:var(--accent);color:var(--accent);background:var(--bg-2)}
+  .pane{border:1px solid var(--line);border-radius:12px;background:var(--panel);overflow:hidden}
+  .bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;border-bottom:1px solid var(--line)}
+  .bar .hint{color:var(--dim2);font-size:11.5px}
+  .bar .grow{flex:1}
+  table{width:100%;border-collapse:collapse}
+  th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:middle}
+  th{color:var(--dim2);font-size:11px;font-weight:500;position:sticky;top:0;background:var(--panel);z-index:2}
+  tr:hover td{background:var(--bg-2)}
+  td.t{font-size:12.5px;word-break:break-all}
+  td.date{font-family:var(--mono);font-size:11px;color:var(--dim2);white-space:nowrap}
+  .badge{display:inline-block;font-size:10.5px;padding:1px 7px;border-radius:999px;
+    border:1px solid var(--line-2);color:var(--dim);margin-right:4px}
+  .badge.own{color:var(--ok);border-color:var(--ok)}
+  .badge.orph{color:var(--warn);border-color:var(--warn)}
+  .badge.none{color:var(--bad);border-color:var(--bad)}
+  .badge.mono{font-family:var(--mono)}
+  .acts{display:flex;gap:5px;justify-content:flex-end;white-space:nowrap}
+  .acts button{padding:1px 8px;font-size:11.5px}
+  .empty{padding:22px 16px;color:var(--dim2);font-size:12.5px;line-height:1.9}
+  .empty b{color:var(--dim);font-weight:600}
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline}
+  .pager{display:flex;align-items:center;gap:9px;padding:9px 12px;color:var(--dim2);font-size:11.5px}
+  .pager .grow{flex:1}
+  #toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:20;
+    background:var(--panel);border:1px solid var(--line-2);border-radius:9px;
+    padding:8px 14px;font-size:12px;box-shadow:0 10px 30px rgba(0,0,0,.35);display:none;max-width:80vw}
+  #toast.err{border-color:var(--bad);color:var(--bad)}
+  #modal{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.55);
+    display:none;align-items:center;justify-content:center;padding:20px}
+  #modal.on{display:flex}
+  .dialog{width:min(620px,100%);max-height:82vh;overflow:auto;background:var(--panel);
+    border:1px solid var(--line-2);border-radius:14px;padding:16px 18px;
+    box-shadow:0 24px 60px rgba(0,0,0,.45)}
+  .dialog h3{margin:0 0 6px;font-size:14px}
+  .dialog p{margin:0 0 10px;color:var(--dim);font-size:12.5px;line-height:1.75}
+  .dialog ul{margin:6px 0 10px;padding-left:20px;color:var(--dim);font-size:12.5px}
+  .dialog table{font-size:12px}
+  .dialog .acts{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+  .warnline{color:var(--bad)}
+  code{font-family:var(--mono);font-size:11.5px;background:var(--bg-2);padding:1px 5px;border-radius:5px}
+</style>
+</head>
+<body>
+<header>
+  <h1>审查台</h1>
+  <span class="sub" id="sub">等人工拍板的东西都在这里</span>
+  <span class="grow"></span>
+  <select id="space" title="空间"></select>
+  <input class="inp" id="token" type="password" placeholder="管理凭据（免凭据模式留空）" style="width:200px">
+  <button id="btn-reload" type="button">刷新</button>
+</header>
+
+<main>
+  <div class="cards" id="cards"></div>
+
+  <div class="tabs" id="tabs">
+    <button class="tab on" data-tab="pending" type="button">待审词</button>
+    <button class="tab" data-tab="entries" type="button">未核验条目</button>
+    <button class="tab" data-tab="restored" type="button">恢复待复核</button>
+  </div>
+
+  <section class="pane" id="pane"></section>
+</main>
+
+<div id="toast"></div>
+<div id="modal"><div class="dialog" id="dialog"></div></div>
+
+<script type="module" src="/review.js"></script>
+</body>
+</html>

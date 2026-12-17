@@ -208,7 +208,7 @@ export function idfCeilingOf(index) {
  */
 export function searchEvents(index, query, {
   chatKey = '', limit = 5, minScore = DEFAULT_EVENT_MIN_SCORE,
-  exclude = null, requireWord = DEFAULT_EVENT_REQUIRE_WORD
+  exclude = null, requireWord = DEFAULT_EVENT_REQUIRE_WORD, allowChat = null
 } = {}) {
   const N = Number(index?.N) || 0;
   if (!N) return [];
@@ -233,6 +233,7 @@ export function searchEvents(index, query, {
       if (w <= 0) continue;
       for (const p of index.post.get(t) || []) {
         if (ck && p.chatKey !== ck) continue;      // 会话隔离：绝不跨会话给
+        if (allowChat && !allowChat(p.chatKey)) continue;
         let a = acc.get(p.id);
         if (!a) { a = { w: 0, matched: [], maxIdf: 0 }; acc.set(p.id, a); }
         a.w += w * Math.min(2, p.tf);      // tf 饱和在 2：短摘要里 tf>2 基本是复读
@@ -301,6 +302,8 @@ export function getEventIndex({ libDir, force = false } = {}) {
 
   const { rows } = readEventRows({ libDir: dir });
   const index = { ...buildEventIndex(rows), stamp, stale: false };
+  // Keep evidence local to this generation. The public index remains serializable without raw rows.
+  Object.defineProperty(index,'byEventId',{value:new Map(rows.map(row=>[row.id,row]))});
   CACHE.set(dir, { stamp, index });
   return index;
 }

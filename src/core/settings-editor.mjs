@@ -20,6 +20,8 @@ export const SETTINGS_FIELDS = [
   field('llmModel','整理模型名称','整理模型'),
   field('injectEnabled','允许向对话提供记忆','采用与召回','boolean'),
   field('rememberEnabled','允许模型直接记忆','采用与召回','boolean',{fallback:true}),
+  field('recentMemoryShares','近期记忆来源与目标会话配对 JSON','采用与召回'),
+  field('recentMemoryDays','主动记录近期召回基准（天）','采用与召回','integer',{min:1,max:3650}),
   field('shadowMode','检索影子模式','采用与召回','boolean'),
   field('topK','检索结果上限','采用与召回','integer',{min:1,max:100}),
   field('recallPolicyMode','检索重排模式','采用与召回','select',{options:[['off','关闭（默认）'],['shadow','影子（只算不排）'],['enabled','启用']]}),
@@ -81,6 +83,15 @@ export function validateValue(f,value) {
     if(typeof value==='number'&&Number.isFinite(value)&&value>=f.min&&value<=f.max&&(f.type!=='integer'||Number.isInteger(value)))return value;
   } else if(typeof value==='string' && value.length<=(f.type==='secret'?4096:2000) && !/[\r\n\x00]/.test(value)) {
     const clean=value.trim();
+    if(f.key==='recentMemoryShares') {
+      try {
+        const pairs=clean ? JSON.parse(clean) : [];
+        const chatKey=/^(group|private|game|channel):\S+$/;
+        if(Array.isArray(pairs)&&pairs.every(pair=>typeof pair?.source==='string'&&typeof pair?.target==='string'&&
+          chatKey.test(pair.source)&&chatKey.test(pair.target)))return JSON.stringify(pairs);
+      } catch { /* invalid JSON */ }
+      throw new MemoryError('INVALID_ARGUMENT','近期记忆共享需要 source 和 target 会话键配对');
+    }
     if(f.key==='reminderTimeZone') {
       try { if(clean)new Intl.DateTimeFormat('en',{timeZone:clean}).format(0); else throw Error(); return clean; }
       catch { throw new MemoryError('INVALID_ARGUMENT','自然约定日期时区必须是有效的 IANA 时区'); }

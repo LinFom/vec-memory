@@ -21,8 +21,11 @@ test('game evidence imports with its original channel ID and survives adapter re
   assert.deepEqual(scope,{kind:'game',id:'world:room'});
   const replay=await engine.call('ingest',{messages:[{messageId:row.id,actorId:row.speakerId,conversationId:chatKey,role:'user',timestamp,text:row.text,scope,mentions:[]}]});
   assert.equal(replay.duplicates,1);
-  const game=await engine.call('recall',{scope,query:'房间约定',purpose:'automatic'});assert(game.items.some(i=>i.layer==='working'&&i.text.includes('建筑')));
-  const qq=await engine.call('recall',{scope:{kind:'group',id:'world:room'},purpose:'automatic'});assert.equal(qq.items.length,0);
+  // [by:WorkBuddy] 2026-12-02 — 这里验的是「导入的原话在召回里看得见」，与自动注入策略无关。
+  // 自然召回（现在是 automatic 的默认）刻意不带 working 原话，只给印象 + 近期事件 ⇒
+  // 显式 `natural:false` 走老路径，断言才能对准这条测试真正关心的东西。
+  const game=await engine.call('recall',{scope,query:'房间约定',purpose:'automatic',natural:false});assert(game.items.some(i=>i.layer==='working'&&i.text.includes('建筑')));
+  const qq=await engine.call('recall',{scope:{kind:'group',id:'world:room'},purpose:'automatic',natural:false});assert.equal(qq.items.length,0);
   const scene=await engine.call('workspace',{action:'ensureScene',scope,name:'游戏房间'});assert(scene.ok);
  }finally{await engine?.close();fs.rmSync(temp,{recursive:true,force:true});}
 });

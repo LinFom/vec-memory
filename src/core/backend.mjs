@@ -1,3 +1,5 @@
+import { recordMemory } from './usage-meter.mjs';
+import { randomUUID } from 'node:crypto';
 import { isCanonicalSource, canonicalFingerprint, canonicalVocabulary } from './input-source.mjs';
 import { loadPolicyBaseline } from './visibility.mjs';
 import { encodingIdentity, openActiveVectors, planEventCarry, prepareVectorGeneration, rebuildJobPath } from './vector-generation.mjs';
@@ -730,14 +732,16 @@ export async function getRuntime() {
   armTimer(runtime, settings);
   armConsolidateTimer(runtime, settings);
   // 词表可以晚点装（首次全量扫存档要几秒），但索引前必须装好 —— runIndex 里会兜底
-  ensureIdentity(runtime).catch((err) => {
-    runtime.lastError = { at: Date.now(), where: 'identity', message: String(err?.message ?? err) };
-  });
   // 群名（星系标签的真名）**预热一次**：它是本机的一次只读 HTTP 请求，几毫秒。
   // 不预热也行（`/identity/names` 首次会自己等一次），但那会让**第一次打开星图**的人
   // 多等一个来回；预热把它挪到进程启动的空白期。失败只记在模块状态里，不影响任何功能
   // （星图退回占位符显示，`/identity/names` 会把 `error` 带出去）。
-  if (!isCanonicalSource(await dataRoot())) warmGroupNames(runtime);
+  if (!isCanonicalSource(await dataRoot())) {
+    ensureIdentity(runtime).catch((err) => {
+      runtime.lastError = { at: Date.now(), where: 'identity', message: String(err?.message ?? err) };
+    });
+    warmGroupNames(runtime);
+  }
   return runtime;
 }
 
@@ -830,7 +834,7 @@ export async function runConsolidateNow(opts = {}) {
       factStore: factStoreOf(rt),
       store: rt.store,
       callLlm: llmConfigured ? ({ system, user }) => callLlmOpenAI({
-        baseURL,
+        purpose: 'consolidate', baseURL,
         apiKey: settings.llmApiKey,
         model,
         system,
@@ -1650,13 +1654,17 @@ function judgeLimiterOf(rt) {
   return rt.judgeLimiter;
 }
 
+// Each space runs in its own worker. Keep Go routing stable within each task stream.
+const goSession = randomUUID();
+
 /**
  * OpenAI 兼容 `/chat/completions`（温度 0）。格式错的重试在 `runJudgeBatch` 里管，
  * 这里只管"一次调用"：网络错 / HTTP 非 2xx / 响应缺字段都抛错 ⇒ 上层记 `LLM_UNAVAILABLE`。
  */
-export async function callLlmOpenAI({ baseURL, apiKey, model, system, user, temperature = 0, maxTokens = 0, timeoutMs = 60_000, thinkingMode = 'auto' }) {
+export async function callLlmOpenAI({ purpose = 'judge', baseURL, apiKey, model, system, user, temperature = 0, maxTokens = 0, timeoutMs = 60_000, thinkingMode = 'auto' }) {
   if(!['auto','enabled','disabled'].includes(thinkingMode))throw new JudgeError('INVALID_THINKING_MODE','Invalid model thinking mode');
   const url = joinUrl(baseURL, '/chat/completions');
+  const go = /^https:\/\/opencode\.ai\/zen\/go\/v1\//i.test(url);
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), Math.max(1_000, Number(timeoutMs) || 60_000));
   try {
@@ -1664,6 +1672,7 @@ export async function callLlmOpenAI({ baseURL, apiKey, model, system, user, temp
       method: 'POST',
       headers: {
         'content-type': 'application/json',
+        ...(go ? { 'x-opencode-session': 'vec-memory-' + goSession + '-' + purpose, 'user-agent': 'vec-memory/1' } : {}),
         ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {})
       },
       body: JSON.stringify({
@@ -1683,11 +1692,24 @@ export async function callLlmOpenAI({ baseURL, apiKey, model, system, user, temp
     });
     if (!resp.ok) throw new JudgeError(`LLM_HTTP_${resp.status}`, `LLM 端点 HTTP ${resp.status}`);
     const j = await resp.json();
+    recordMemory(purpose, apiKey, model, j?.usage, url);
     const text = j?.choices?.[0]?.message?.content;
     if (typeof text !== 'string') {
       throw new JudgeError('LLM_BAD_RESPONSE', 'LLM 响应缺少 choices[0].message.content');
     }
     return text;
+  } catch (error) {
+    // [by:DS] 2026-12-01 — 原来 fetch 的失败原因整个被丢掉：state.json 里只剩
+    // 一句「LLM 调用失败：fetch failed」，无从判断是 DNS、代理、TLS 还是超时。
+    // 整理连续 27 天零产出，报错却零信息量 —— 静默失败就是这么长出来的。
+    const cause = error?.cause;
+    const detail = cause
+      ? [cause.code, cause.errno, cause.syscall, cause.hostname, cause.message].filter(Boolean).join(' / ')
+      : '';
+    if (detail && !String(error?.message || '').includes(detail)) {
+      throw new JudgeError(error?.code || 'LLM_NETWORK', `${error?.message || 'LLM 请求失败'}（${detail}）`);
+    }
+    throw error;
   } finally {
     clearTimeout(timer);
   }

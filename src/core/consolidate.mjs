@@ -1,6 +1,7 @@
+import { scheduleWindows, advanceLane, replyContext } from './consolidation-lanes.mjs';
 import {openRelationshipGraph,RELATION_PROMPT} from './relationship-graph.mjs';
 import {canonicalEntities} from './input-source.mjs';
-import { isCanonicalSource, canonicalEvidence } from './input-source.mjs';
+import { isCanonicalSource, canonicalEvidence, canonicalMessages, canonicalChatKey } from './input-source.mjs';
 import { openSubjectStore } from './subjects.mjs';
 import { DISCOVERY_PROMPT, prepareModelDiscoveries, applyDiscoveries } from './thing-discovery.mjs';
 import {DurableLog,digest} from './durable-log.mjs';
@@ -215,7 +216,7 @@ export function saveConsolidateState({ libDir, state }) {
  */
 export function pickWindows({
   rows, state = null, maxMsgs = 120, maxSpanMs = 2 * HOUR_MS, settleMs = 3 * MIN_MS,
-  limit = 3, now = Date.now(), chatKey = ''
+  limit = 3, now = Date.now(), chatKey = '', perChat = false
 } = {}) {
   const chatOnly = String(chatKey || '').trim();
   const byChat = new Map();
@@ -254,6 +255,7 @@ export function pickWindows({
         && (ready[j].ts - start) <= Math.max(MIN_MS, Number(maxSpanMs) || MIN_MS)) {
         j++;
       }
+      while (j < ready.length && j > i && ready[j].ts === ready[j-1].ts) j++;
       const slice = ready.slice(i, j);
       if (!slice.length) break;
       wins.push({
@@ -268,7 +270,7 @@ export function pickWindows({
     }
   }
   wins.sort((a, b) => a.fromTs - b.fromTs);
-  return wins.slice(0, Math.max(1, Number(limit) || 1));
+  return perChat ? wins : wins.slice(0, Math.max(1, Number(limit) || 1));
 }
 
 // ── 提示词 ───────────────────────────────────────────────────────────────
@@ -478,7 +480,7 @@ function normalizeConsolidateJson(obj, genericIds = false) {
       detail: detail || '',
       at: String(raw.at ?? '').trim(),
       who: (Array.isArray(raw.who) ? raw.who : [])
-        .map((x) => String(x ?? '').replace(/^qq:/, '').trim())
+        .map((x) => genericIds ? String(x ?? '').trim() : String(x ?? '').replace(/^qq:/, '').trim())
         .filter((x) => genericIds ? !!x && x.length <= 200 : /^\d{5,15}$/.test(x))
     });
   }
@@ -1264,6 +1266,49 @@ export function resolveSpeaker(normalizer, qq) {
   return null;
 }
 
+// Keep references local to this request. Never reinterpret a persisted ID as a short code.
+export function sharedTranscript(win, targets, normalizer, entities) {
+  const reserved = [...targets, ...win.rows.map(r => String(r.id))];
+  let prefix = '';
+  while (reserved.some(id => id.startsWith(prefix + 'P') || id.startsWith(prefix + 'M'))) prefix += '_';
+  const actors = new Map(), messages = new Map();
+  const registered = new Map(entities.filter(e => ['person', 'self'].includes(e.kind)).map(e => [e.id, e.displayName]));
+  const codes = new Map(targets.map((id, i) => [id, prefix + 'P' + (i + 1)]));
+  const actorCode = id => codes.get(id) ?? codes.get(normalizer.resolveKnown?.(id)?.id)
+    ?? codes.get(normalizer.resolveKnown?.('qq:' + id)?.id) ?? id;
+  const people = targets.map(id => {
+    const code = codes.get(id);
+    actors.set(code, id);
+    const names = new Set([registered.get(id), ...(normalizer.entities?.get(id)?.surface || [])]);
+    return [code, id, [...names].filter(Boolean), registered.has(id)];
+  });
+  const lines = win.rows.map((r, i) => {
+    const code = prefix + 'M' + (i + 1);
+    messages.set(code, String(r.id));
+    const line = [code, clockOf(tsOfRow(r)), actorCode(r.speakerId), String(r.text ?? '')];
+    if (r.mentions?.length) line.push(r.mentions.map(actorCode));
+    return JSON.stringify(line);
+  });
+  return {
+    text: '人物表[人物编号,actorId,名字列表,可用于关系提取]：' + JSON.stringify(people)
+      + '\n消息[消息编号,时间,发言人编号,原文,可选的提及人物编号数组]：\n' + lines.join('\n'),
+    restore(parsed) {
+      const actor = id => actors.get(id) ?? id;
+      for (const event of parsed.events) event.who = event.who.map(actor);
+      for (const person of parsed.people) person.qq = actor(person.qq);
+      for (const items of [parsed.sceneCulture, parsed.observations, parsed.discoveries, parsed.relations]) {
+        for (const item of items || []) {
+          if (!item || typeof item !== 'object') continue;
+          if (Array.isArray(item.evidenceIds)) item.evidenceIds = item.evidenceIds.map(id => messages.get(id) ?? id);
+          for (const field of ['sourceActorId', 'targetActorId', 'reporterId']) {
+            if (Object.hasOwn(item, field)) item[field] = actor(item[field]);
+          }
+        }
+      }
+    }
+  };
+}
+
 function windowPeople(win, normalizer) {
   const named=mentionedPeople(win.rows.map(r=>r.text||'').join('\n'),[...(normalizer.entities?.values()||[])]);
   return [...new Set([...win.rows.flatMap(r=>[r.speakerId,...(r.mentions||[])]),...named.ids]
@@ -1447,10 +1492,19 @@ async function runConsolidateOnce(deps = {}, opts = {}) {
 
   const state = loadConsolidateState({ libDir });
   const pending = readPending(libDir);
-  const retries = Object.values(pending).filter(p => p?.win && Number(state.chats?.[p.win.chatKey]?.lastTs || 0) < p.win.toTs
+  const canonicalInput = isCanonicalSource(sourceRoot);
+  const range = opts.repair && {from:opts.repair.from,to:opts.repair.to};
+  if (range) {
+    if (!opts.chatKey || !Number.isSafeInteger(range.from) || !Number.isSafeInteger(range.to) ||
+        range.from >= range.to || range.to-range.from > 7*86400000) throw Error('Invalid repair window');
+    const covered = readEventRows({libDir}).rows.filter(r=>r.chatKey===opts.chatKey && r.toTs>=range.from && r.fromTs<range.to);
+    range.key = range.from+'-'+range.to;
+    range.covered = ts => covered.some(r=>r.fromTs<=ts && r.toTs>=ts);
+  }
+  const retries = Object.values(pending).filter(p => p?.win && (p.win.repair || Number(state.chats?.[p.win.chatKey]?.lastTs || 0) < p.win.toTs)
     && (!opts.chatKey || opts.chatKey === p.win.chatKey));
   const retryChats = new Set(retries.map(p => p.win.chatKey));
-  const windows = [...retries.map(p => p.win), ...pickWindows({
+  const options = {
     rows: evidence.rows.filter(r => !retryChats.has(String(r.chatKey || ''))),
     state,
     maxMsgs: numOr(settings.consolidateWindowMsgs, 120),
@@ -1459,7 +1513,11 @@ async function runConsolidateOnce(deps = {}, opts = {}) {
     limit,
     now,
     chatKey: opts.chatKey || ''
-  })].slice(0, limit);
+  };
+  if (range && retries.some(p=>p.win.repair!==range.key)) throw Error('该会话仍有未提交的整理结果，请先完成原任务');
+  const scheduled = canonicalInput ? scheduleWindows(options,pickWindows,tsOfRow,range) : pickWindows(options);
+  const windows = [...retries.map(p => p.win), ...scheduled].slice(0,limit);
+  const replies = canonicalInput && windows.length ? replyContext(canonicalMessages(sourceRoot),windows,canonicalChatKey) : new Map();
   result.windows = windows.length;
   // ── 没有新窗口 **不等于** 没有活干 ────────────────────────────────────────
   // 上一版在这里直接 return，于是"几小时没人说话"的库永远不升长期、永远不回收 ——
@@ -1492,39 +1550,40 @@ async function runConsolidateOnce(deps = {}, opts = {}) {
     const transcript = renderTranscript(win.rows, { fromTs: win.fromTs, maxChars: TRANSCRIPT_MAX_CHARS });
     if (!resume && !transcript.trim()) {
       // 全是空消息（贴纸/撤回）：**必须推进游标**，否则每一轮都在同一个空窗口上打转
-      if (!dryRun) advanceCursor({ libDir, state, chatKey: win.chatKey, toTs: win.toTs });
+      if (!dryRun) advanceCursor({ libDir, state, chatKey: win.chatKey, toTs: win.toTs, win });
       result.details.push({ chatKey: win.chatKey, fromTs: win.fromTs, toTs: win.toTs, msgCount: win.msgCount, skipped: 'empty-transcript' });
       result.processed++;
       continue;
     }
 
     let raw = '';
+    let shared;
     try {
+      const canonical = isCanonicalSource(sourceRoot);
+      if (canonical && !resume) {
+        shared = sharedTranscript(win, windowPeople(win, normalizer), normalizer, canonicalEntities(sourceRoot));
+      }
       const prompt = buildConsolidatePrompt({
         chatKey: win.chatKey,
         chatLabel: opts.chatLabel || '',
         fromTs: win.fromTs,
         toTs: win.toTs,
         msgCount: win.msgCount,
-        transcript
+        transcript: shared?.text ?? transcript
       });
       if (opts.sceneCulture && /^(group|channel):/.test(win.chatKey)) {
         prompt.system += '\nFor channels, optionally add a sceneCulture array of at most four objects with kind (meme, term, topic or rule), text and evidenceIds. Record recurring local usage or explicit rules. Do not infer personal relationships, copy private details or treat a question or joke as a rule. Cite same-window user messages only.';
-        prompt.user += '\nChannel evidence:\n' + win.rows.filter(r => !r.self && (!r.role || r.role === 'user'))
+        if (!canonical) prompt.user += '\nChannel evidence:\n' + win.rows.filter(r => !r.self && (!r.role || r.role === 'user'))
           .map(r => JSON.stringify({id:String(r.id), text:String(r.text || '').slice(0, 1000)})).join('\n');
         const existing = opts.sceneCulture.context(win.chatKey);
         if (existing.length) prompt.user += '\nExisting channel entries (for deduplication only): ' + JSON.stringify(existing);
       }
-      if (isCanonicalSource(sourceRoot)) {
-        prompt.system = prompt.system.replaceAll('QQ 号','主体 ID').replaceAll('号码','主体 ID').replaceAll('qq 必须','actorId 必须').replaceAll('\"qq\"','\"actorId\"');
-        prompt.system += '\n主体标识可以是任意字符串。people 使用 actorId，必须逐字复制下方允许的 actorId；不得猜测新身份。';
-        const targets=windowPeople(win,normalizer);
-        prompt.system += '\n说话人不等于被描述的人。A明确谈到B的职业、喜好或约定时，people.actorId 应填B；不要求B本人发过言。只提问、猜测、玩笑或否认不产生肯定档案；保留转述来源，不把A的表述当成B自述。';
-        prompt.user += '\n允许 actorId：'+JSON.stringify(targets)+
-          '\n人物标识对应：'+JSON.stringify(targets.map(id=>({actorId:id,names:[...(normalizer.entities?.get(id)?.surface||[])]})))+
-          '\n结构化提及：'+JSON.stringify(win.rows.filter(r=>r.mentions?.length).map(r=>({evidenceId:r.id,reporterId:r.speakerId,actorIds:r.mentions})));
-      }
-      if (!isCanonicalSource(sourceRoot)) {
+      if (canonical) {
+        prompt.system = prompt.system.replaceAll('QQ 号数组（从记录里的括号抄）', '人物编号数组')
+          .replaceAll('号码', '人物编号').replaceAll('qq 必须', 'actorId 必须').replaceAll('"qq"', '"actorId"');
+        prompt.system += '\n所有任务共用同一份消息。who、actorId、sourceActorId、targetActorId、reporterId 填人物表第一列的人物编号，关系双方仅限末列为 true 的人物。evidenceIds 只填消息第一列的消息编号字符串。正文、quote 和名字中不要用编号代替原文。'
+          + '\n说话人不等于被描述的人。A明确谈到B的职业、喜好或约定时，people.actorId 应填B；不要求B本人发过言。只提问、猜测、玩笑或否认不产生肯定档案；保留转述来源，不把A的表述当成B自述。';
+      } else {
         const targets=windowPeople(win,normalizer);
         prompt.system += '\n说话人不等于被描述的人：A明确谈到B的职业、喜好或约定时，people.qq填B，可从下方已核对的人物对应表取号；B不必发过言。只提问、猜测或玩笑不产生肯定档案，不把A的转述当B自述。';
         prompt.user += '\n本窗口已核对的人物：'+JSON.stringify(targets.map(id=>({qq:id.replace(/^qq:/,''),names:[...(normalizer.entities?.get(id)?.surface||[])]})));
@@ -1534,21 +1593,25 @@ async function runConsolidateOnce(deps = {}, opts = {}) {
         const mentioned = subjectStore.matchingSubjectIds({scope:normalizer.scopeLabel(win.chatKey),text:transcript});
         const subjects = subjectStore.list().filter(s=>mentioned.has(s.id));
         prompt.system += '\n可额外输出 observations:[{subjectRef,aspect,statement,claimType,reporterId?,evidenceIds:[]}]。claimType 仅 fact/opinion/pattern；subjectRef 仅下方登记 ID 或群聊的 current-group。只记有证据的观察，不推断群体共识，不把观察挂在人身上。没有观察给空数组。';
-        prompt.user += '\n允许主体：'+JSON.stringify(subjects.map(s=>({id:s.id,label:s.label,aliases:s.aliases})))+
-          '\n以下引用编号只用于 observations.evidenceIds：\n'+win.rows.map(r=>'[evidenceId='+r.id+'] '+renderTranscript([r],{fromTs:win.fromTs,maxChars:1000})).join('\n');
+        prompt.user += '\n允许主体：'+JSON.stringify(subjects.map(s=>({id:s.id,label:s.label,aliases:s.aliases})));
+        if (!canonical) prompt.user += '\n以下引用编号只用于 observations.evidenceIds：\n'+win.rows.map(r=>'[evidenceId='+r.id+'] '+renderTranscript([r],{fromTs:win.fromTs,maxChars:1000})).join('\n');
       }
-      if (!resume && (settings.thingDiscoveryEnabled === true || isCanonicalSource(sourceRoot) && settings.thingDiscoveryEnabled !== false)) {
+      if (!resume && (settings.thingDiscoveryEnabled === true || canonical && settings.thingDiscoveryEnabled !== false)) {
         prompt.system += '\n'+DISCOVERY_PROMPT;
-        prompt.user += '\n新事物发现可使用的消息与引用：\n'+win.rows.filter(r=>!r.self&&(!r.role||r.role==='user')).map(r=>JSON.stringify({evidenceId:String(r.id),text:String(r.text||'').slice(0,2000)})).join('\n');
+        if (!canonical) prompt.user += '\n新事物发现可使用的消息与引用：\n'+win.rows.filter(r=>!r.self&&(!r.role||r.role==='user')).map(r=>JSON.stringify({evidenceId:String(r.id),text:String(r.text||'').slice(0,2000)})).join('\n');
       }
-      if(!resume&&isCanonicalSource(sourceRoot)){
-        prompt.system+='\n'+RELATION_PROMPT;
-        prompt.user+='\n关系提取登记账号：'+JSON.stringify(canonicalEntities(sourceRoot).filter(e=>['person','self'].includes(e.kind)).filter(e=>windowPeople(win,normalizer).includes(e.id)).map(e=>({id:e.id,name:e.displayName})))+'\n关系证据：'+JSON.stringify(win.rows.map(r=>({id:r.id,actorId:r.speakerId,text:r.text})));
+      if (shared) prompt.system += '\n' + RELATION_PROMPT;
+      if (canonical) {
+        prompt.system += '\n区分长期变化、临时状态、单次例外和历史描述。例外只写事件，不覆盖当前档案。画像要有反复出现的依据，区分自述、他人转述和推测。保留原因、结果和仍未完成的约定。';
+        if (replies.has(win)) {
+          prompt.system += '\n助手回复仅作共同经历的上下文。不得作为用户证据、人物属性或引文。助手承诺必须注明是助手说的。';
+          prompt.user += '\n助手回复[UTC时间,原话]：'+JSON.stringify(replies.get(win));
+        }
       }
       raw = resume ? JSON.stringify(resume.parsed) : await callLlm(prompt);
     } catch (err) {
       const msg = `LLM 调用失败：${String(err?.message ?? err)}`;
-      const f = dryRun ? { skipped: false, count: 0 } : noteWindowFailure({ libDir, state, chatKey: win.chatKey, fromTs: win.fromTs, toTs: win.toTs, error: msg, now });
+      const f = dryRun || win.freshFrom || win.repair ? { skipped: false, count: 0 } : noteWindowFailure({ libDir, state, chatKey: win.chatKey, fromTs: win.fromTs, toTs: win.toTs, error: msg, now });
       if (!f.skipped) blockedChats.add(win.chatKey);
       result.failedWindows++;
       result.details.push({
@@ -1561,7 +1624,7 @@ async function runConsolidateOnce(deps = {}, opts = {}) {
 
     const parsed = parseConsolidateJson(raw, {genericIds:isCanonicalSource(sourceRoot)});
     if (!parsed.ok) {
-      const f = dryRun ? { skipped: false, count: 0 } : noteWindowFailure({ libDir, state, chatKey: win.chatKey, fromTs: win.fromTs, toTs: win.toTs, error: parsed.error, now });
+      const f = dryRun || win.freshFrom || win.repair ? { skipped: false, count: 0 } : noteWindowFailure({ libDir, state, chatKey: win.chatKey, fromTs: win.fromTs, toTs: win.toTs, error: parsed.error, now });
       if (!f.skipped) blockedChats.add(win.chatKey);
       result.failedWindows++;
       result.details.push({
@@ -1571,6 +1634,11 @@ async function runConsolidateOnce(deps = {}, opts = {}) {
       });
       if (f.skipped) result.skippedWindows++;
       continue;
+    }
+    shared?.restore(parsed);
+    if (!resume && (win.repair || (win.archive && state.chats[win.chatKey]?.freshTs > win.toTs))) {
+      // Old episodes may fill gaps but must not roll back current profiles or relationships.
+      for (const key of ['people','relations','observations','discoveries','sceneCulture']) parsed[key]=[];
     }
     if (parsed.salvaged) {
       // 截断抢救不是"正常"，它意味着这一段**只记下了前面的事**，后面被 maxTokens 切掉了。
@@ -1596,9 +1664,9 @@ async function runConsolidateOnce(deps = {}, opts = {}) {
         if (parsed.observations?.length && settings.subjectMemoryEnabled !== true) throw new Error('Subject extraction is not enabled');
         const observationRequests = parsed.observations?.length ? openSubjectStore(libDir).prepareWindow({win,windowId:eventIdOf(win),scope:normalizer.scopeLabel(win.chatKey),candidates:parsed.observations,allowedSubjectIds:openSubjectStore(libDir).matchingSubjectIds({scope:normalizer.scopeLabel(win.chatKey),text:transcript}),
           resolveReporter:id=>resolveSpeaker(normalizer,id)?.label || null,
-          normalize:text=>normalizer.normalize(String(text||''),{context:'subject-observation',register:false})?.text || String(text||'')}) : [];
+          normalize:text=>normalizer.normalize(String(text||''),{context:'subject-observation',register:false,keepSurface:true})?.text || String(text||'')}) : [];
         if (parsed.discoveries?.length && !(settings.thingDiscoveryEnabled === true || isCanonicalSource(sourceRoot) && settings.thingDiscoveryEnabled !== false)) throw new Error('Thing discovery is not enabled');
-        const discoveryPreparation = parsed.discoveries?.length ? prepareModelDiscoveries({win,windowId:eventIdOf(win),scope:normalizer.scopeLabel(win.chatKey),discoveries:parsed.discoveries,normalize:text=>normalizer.normalize(String(text||''),{context:'thing-discovery',register:false})?.text || String(text||'')}, {reject:entry=>{
+        const discoveryPreparation = parsed.discoveries?.length ? prepareModelDiscoveries({win,windowId:eventIdOf(win),scope:normalizer.scopeLabel(win.chatKey),discoveries:parsed.discoveries,normalize:text=>normalizer.normalize(String(text||''),{context:'thing-discovery',register:false,keepSurface:true})?.text || String(text||'')}, {reject:entry=>{
           const quarantine=new DurableLog(path.join(libDir,'consolidate','rejected-model-candidates.jsonl'),()=>{});
           const data={windowId:eventIdOf(win),chatKey:win.chatKey,fromTs:win.fromTs,toTs:win.toTs,...entry};
           const operationId='discovery-rejection:'+digest(data);
@@ -1629,7 +1697,7 @@ async function runConsolidateOnce(deps = {}, opts = {}) {
       if (opts.sceneCulture && parsed.sceneCulture?.length && /^(group|channel):/.test(win.chatKey)) {
         await opts.sceneCulture.apply(win, parsed.sceneCulture, eventIdOf(win));
       }
-      advanceCursor({ libDir, state, chatKey: win.chatKey, toTs: win.toTs });
+      advanceCursor({ libDir, state, chatKey: win.chatKey, toTs: win.toTs, win });
       delete pending[win.chatKey];
       try { savePending(libDir, pending); } catch (e) { say('warn', `已提交窗口的重试记录清理失败：${e.message}`); }
     } catch (error) {
@@ -1662,10 +1730,9 @@ async function runConsolidateOnce(deps = {}, opts = {}) {
   return result;
 }
 
-function advanceCursor({ libDir, state, chatKey, toTs }) {
+function advanceCursor({ libDir, state, chatKey, toTs, win }) {
   const cur = state.chats[chatKey] || {};
-  const prev = Number(cur.lastTs) || 0;
-  if (Number(toTs) > prev) cur.lastTs = Number(toTs);
+  advanceLane(cur,win || {toTs});
   cur.lastRunAt = Date.now();
   state.chats[chatKey] = cur;
   saveConsolidateState({ libDir, state });
@@ -1755,7 +1822,9 @@ async function applyWindow({ win, parsed, normalizer, factStore, store, settings
       const rawSummary = `${title}${detail ? `：${detail}` : ''}`;
       let summary = rawSummary;
       try {
-        summary = String(normalizer?.normalize?.(rawSummary, { context: `event:${id}`, register: false })?.text || rawSummary).trim();
+        // [by:WorkBuddy] 2026-12-02 — `keepSurface`：认不出的人留原文字。
+        // 摘要一旦落成 `〔X4882〕` 就永久坏掉（编号不可反解，注入时原样进提示词）。
+        summary = String(normalizer?.normalize?.(rawSummary, { context: `event:${id}`, register: false, keepSurface: true })?.text || rawSummary).trim();
       } catch (err) {
         say('warn', `事件摘要归一化失败，改用原文（仅本地落盘）：${String(err?.message ?? err)}`);
       }
@@ -1843,7 +1912,8 @@ async function applyWindow({ win, parsed, normalizer, factStore, store, settings
       ...(reporters.length===1?{reporterId:reporters[0]}:{}),
       attribution:reporters.every(id=>resolveSpeaker(normalizer,id)?.label!==who.label)?'third-party':reporters.length===1?'self-report':'window-context'}:r);
     let text = p.text;
-    try { text = String(normalizer.normalize(text, { context: `slot:${who.label}`, register: false })?.text || text).trim(); } catch { /* 用原文 */ }
+    // [by:WorkBuddy] 2026-12-02 — `keepSurface`：事实槽同理，认不出的名字写原文字，不写 `〔X####〕`。
+    try { text = String(normalizer.normalize(text, { context: `slot:${who.label}`, register: false, keepSurface: true })?.text || text).trim(); } catch { /* 用原文 */ }
     if (!text) { out.skippedPeople++; continue; }
 
     // 多值槽（2026-10-22）：`trait` 按属性名、`speaker_profile`/`preference`/`grudge` 按**方面**名

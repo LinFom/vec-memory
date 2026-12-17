@@ -821,24 +821,58 @@
     "/api/v1/spaces/{spaceId}/readiness": {
       "get": {
         "summary": "Check space worker and continuity storage readiness without loading the message journal",
-        "tags": ["Memory"],
-        "parameters": [{"name": "spaceId", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "tags": [
+          "Memory"
+        ],
+        "parameters": [
+          {
+            "name": "spaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "The worker and continuity journals are available. Cold message journals have not been verified.",
-            "content": {"application/json": {"schema": {
-              "type": "object",
-              "required": ["ok", "ready", "messageJournal"],
-              "properties": {
-                "ok": {"const": true},
-                "ready": {"const": true},
-                "messageJournal": {"enum": ["cold", "ready"]}
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ok",
+                    "ready",
+                    "messageJournal"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "ready": {
+                      "const": true
+                    },
+                    "messageJournal": {
+                      "enum": [
+                        "cold",
+                        "ready"
+                      ]
+                    }
+                  }
+                }
               }
-            }}}
+            }
           },
           "default": {
             "description": "Failure with a stable code, including 503 for a failed worker, unavailable storage or maintenance.",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -861,7 +895,10 @@
                       "const": true
                     },
                     "messages": {
-                      "type": "integer"
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
                     },
                     "entities": {
                       "type": "integer"
@@ -1007,7 +1044,7 @@
                       "automatic",
                       "query"
                     ],
-                    "description": "automatic returns at most two keyword-matched person impression/profile fields across all selected spaces; other layers keep their limits. query performs deliberate retrieval. Omission keeps compatible behavior. Does not grant access."
+                    "description": "Use automatic for prompt context and query for deliberate search. Does not grant access."
                   },
                   "observations": {
                     "$ref": "#/components/schemas/ObservationQuery"
@@ -1021,12 +1058,55 @@
                   "naturalLimit": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 3,
-                    "description": "For automatic natural recall, total selected-space cap; default 1. limit is accepted as fallback."
+                    "maximum": 8,
+                    "description": "Without context capped at three. With context the server selects up to three, five or eight depending on intent."
                   },
                   "agentView": {
                     "type": "boolean",
                     "description": "Render display names and concise excerpts for the trusted local agent."
+                  },
+                  "context": {
+                    "type": "object",
+                    "properties": {
+                      "turnText": {
+                        "type": "string"
+                      },
+                      "speakerId": {
+                        "type": "string"
+                      },
+                      "mentions": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "previous": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "role": {
+                              "enum": [
+                                "user",
+                                "assistant"
+                              ]
+                            },
+                            "text": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "preview": {
+                    "type": "boolean"
+                  },
+                  "displayOnly": {
+                    "type": "boolean"
+                  },
+                  "debug": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -1163,6 +1243,25 @@
                   "reembedEvents": {
                     "type": "boolean",
                     "description": "Explicit index job option: re-embed blocked event vectors from original event records in the staging generation before publication. Default false."
+                  },
+                  "repair": {
+                    "type": "object",
+                    "description": "Consolidate only. Requires scope. Half-open epoch millisecond range, at most seven days.",
+                    "properties": {
+                      "from": {
+                        "type": "integer"
+                      },
+                      "to": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "from",
+                      "to"
+                    ]
+                  },
+                  "scope": {
+                    "$ref": "#/components/schemas/Scope"
                   }
                 },
                 "required": [
@@ -2892,6 +2991,520 @@
           }
         }
       }
+    },
+    "/api/v1/spaces/{spaceId}/experiences": {
+      "post": {
+        "summary": "Record or revise a role experience",
+        "tags": [
+          "Memory"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "scope",
+                  "roleId",
+                  "status",
+                  "operationId"
+                ],
+                "properties": {
+                  "roleId": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "type": "object",
+                    "required": [
+                      "kind",
+                      "id"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "enum": [
+                          "group",
+                          "private",
+                          "game",
+                          "channel"
+                        ]
+                      },
+                      "id": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "operationId": {
+                    "type": "string"
+                  },
+                  "expectedRevision": {
+                    "type": "integer"
+                  },
+                  "status": {
+                    "enum": [
+                      "taught",
+                      "tested",
+                      "verified",
+                      "corrected",
+                      "withdrawn"
+                    ]
+                  },
+                  "summary": {
+                    "type": "string"
+                  },
+                  "conditions": {
+                    "type": "string"
+                  },
+                  "outcome": {
+                    "type": "string"
+                  },
+                  "cues": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "evidenceRefs": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "type",
+                        "id"
+                      ],
+                      "properties": {
+                        "type": {
+                          "enum": [
+                            "message",
+                            "trial"
+                          ]
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "sampleId": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "portable": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Committed id, status and revision"
+          },
+          "default": {
+            "description": "Validation, permission, revision or storage error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/spaces/{spaceId}/experiences/query": {
+      "post": {
+        "summary": "Retrieve role experiences",
+        "tags": [
+          "Memory"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "spaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "scope",
+                  "roleId"
+                ],
+                "properties": {
+                  "roleId": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "type": "object",
+                    "required": [
+                      "kind",
+                      "id"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "enum": [
+                          "group",
+                          "private",
+                          "game",
+                          "channel"
+                        ]
+                      },
+                      "id": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "query": {
+                    "type": "string"
+                  },
+                  "offset": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "includeWithdrawn": {
+                    "type": "boolean"
+                  },
+                  "purpose": {
+                    "enum": [
+                      "automatic",
+                      "query"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Scoped items"
+          },
+          "default": {
+            "description": "Validation, permission, revision or storage error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/spaces/{spaceId}/coverage": {
+      "post": {
+        "summary": "Inspect scoped consolidation coverage",
+        "tags": [
+          "Memory"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "messages": {
+                      "type": "integer"
+                    },
+                    "events": {
+                      "type": "integer"
+                    },
+                    "pending": {
+                      "type": "integer"
+                    },
+                    "eligible": {
+                      "type": "integer"
+                    },
+                    "cursor": {
+                      "type": "integer"
+                    },
+                    "freshCursor": {
+                      "type": "integer"
+                    },
+                    "repairedThrough": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Failure with a stable code. HTTP status may be 400, 401, 403, 404, 409, 413, 415, 500 or 503.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "spaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "scope": {
+                    "$ref": "#/components/schemas/Scope"
+                  },
+                  "from": {
+                    "type": "integer"
+                  },
+                  "to": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "scope",
+                  "from",
+                  "to"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/spaces/{spaceId}/temporal-memory": {
+      "post": {
+        "summary": "Record or retract a first-person state",
+        "tags": [
+          "Memory"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "id": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Failure with a stable code. HTTP status may be 400, 401, 403, 404, 409, 413, 415, 500 or 503.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "spaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "scope": {
+                    "$ref": "#/components/schemas/Scope"
+                  },
+                  "operationId": {
+                    "type": "string"
+                  },
+                  "actorId": {
+                    "type": "string"
+                  },
+                  "attribute": {
+                    "type": "string"
+                  },
+                  "messageId": {
+                    "type": "string"
+                  },
+                  "action": {
+                    "enum": [
+                      "assert",
+                      "retract"
+                    ]
+                  },
+                  "targetId": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  },
+                  "exception": {
+                    "type": "boolean"
+                  },
+                  "effectiveAt": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "expiresAt": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "scope",
+                  "operationId",
+                  "actorId",
+                  "attribute",
+                  "messageId"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/spaces/{spaceId}/temporal-memory/query": {
+      "post": {
+        "summary": "Read current or past states",
+        "tags": [
+          "Memory"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Failure with a stable code. HTTP status may be 400, 401, 403, 404, 409, 413, 415, 500 or 503.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "spaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "scope": {
+                    "$ref": "#/components/schemas/Scope"
+                  },
+                  "actorId": {
+                    "type": "string"
+                  },
+                  "attribute": {
+                    "type": "string"
+                  },
+                  "allAttributes": {
+                    "type": "boolean"
+                  },
+                  "view": {
+                    "enum": [
+                      "current",
+                      "history"
+                    ]
+                  }
+                },
+                "required": [
+                  "scope",
+                  "actorId"
+                ]
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3098,7 +3711,10 @@
             "type": "string"
           },
           "receiptId": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "actualMode": {
             "type": "object",

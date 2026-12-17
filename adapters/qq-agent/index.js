@@ -1,3 +1,4 @@
+import { experienceTool, automaticExperience, verifiedExperience } from './experience.mjs';
 import { standaloneStartArgs } from './service-start.mjs';
 import { createProtocolBridge, scopeOf } from './protocol-v1.mjs?v=channel-names-20261105-3';
 import { randomUUID } from 'node:crypto';
@@ -95,6 +96,7 @@ const PLUGIN_DIR = path.dirname(fileURLToPath(import.meta.url));
  * 与旧版 `getConfig()` 读不到时的行为一致。
  */
 let configReader = () => ({});
+let callCapability = () => undefined;
 function mvCfg() {
   try {
     const v = configReader();
@@ -113,6 +115,7 @@ function adoptHost(ctx={}){for(const key of ['store','onebot','dataDir','cfg','c
 const v1TriggerEvidence = new Map();
 function protocolV1() { return mvCfg().protocolV1 === true; }
 export const providers = {
+  'memory.verified-experience': (ref) => verifiedExperience(v1Bridge, mvCfg(), ref),
   'memory.vec': () => ({
     ok: true,
     sync: v1Bridge?.status() ?? null,
@@ -214,6 +217,7 @@ function baseURLOf(cfg) {
 }
 
 export function setup(api) {
+  callCapability = (name, args) => api.capability?.(name, args);
   if (!api || typeof api.registerTool !== 'function') return;
 
   // ★ 记忆库页签（2026-10-23）：往宿主顶部栏挂一个「记忆库」独立页面（nav.page 插槽）。
@@ -254,6 +258,12 @@ export function setup(api) {
   const WRITE_TIMEOUT_MS = 8000;
   /** 读侧超时：要现算查询向量（一次嵌入往返）+ 全库余弦，给够但别无限等。 */
   const SEARCH_TIMEOUT_MS = 8000;
+
+  if (protocolV1() && String(mvCfg().experienceRoleId || '').trim()) api.registerTool(experienceTool({ api, config: mvCfg, bridge: () => v1Bridge,
+    evidence: async (ctx, explicit) => {
+      await v1Bridge.sync();
+      return resolveV1Evidence(ctx, explicit);
+    } }));
 
   if (protocolV1()) api.registerTool({
     id:'remember_thing', name:'记下新事物', category:'memory', icon:'📝',
@@ -1517,10 +1527,13 @@ async function injectV1(ctx) {
     const p=await bridge.request('recall',{agentView:true,limit:1,query:extractPeopleAndTopic(ctx.messages).topic,conversationId:ctx.chatKey,scope:scopeOf(ctx.chatKey),purpose:'automatic',...(natural?{natural:true}:{})});
     if(bridge!==v1Bridge || !protocolV1())return;
     const lead=(p.items||[]).find(item=>item.layer==='observation')||p.items?.[0];
-    const text=lead?.text||p.block;
+    const experience = lead?.layer !== 'observation' && await automaticExperience(bridge, mvCfg(), ctx, v1TriggerEvidence.get(ctx.chatKey),
+      item => callCapability('work-order.procedure-for-experience', { chatKey:ctx.chatKey, id:item.id, revision:item.revision }));
+    if (bridge !== v1Bridge || !protocolV1()) return;
+    const text=experience || lead?.text || p.block;
     if(!text)return;
     appendToLastSystem(ctx.messages,`<!--mv-v1-->\n${String(text).slice(0,180)}`);
-    if(p.receiptId&&lead?.id)bridge.request('adoptions',{receiptId:p.receiptId,itemIds:[lead.id]}).catch(()=>{});
+    if(!experience&&p.receiptId&&lead?.id)bridge.request('adoptions',{receiptId:p.receiptId,itemIds:[lead.id]}).catch(()=>{});
   }catch(e){diag({at:'v1-recall-error',error:String(e.message)});}
 }
 function resolveV1Evidence(ctx, explicit) {

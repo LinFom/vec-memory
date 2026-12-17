@@ -60,8 +60,12 @@ const IMPORT_FLOOR = 15;
  */
 const NODE_TEST_ONLY = new Map([
   ['natural-reminders.mjs', '自然日期、发言人归属、改期取消与重启后的原话过滤，node:test 管理真实隔离 worker'],
+  ['recent-memory.mjs', '近期记忆 V1 链路、嵌入与可移植恢复，node:test 管理隔离空间和本机测试服务'],
   ['event-reembedding.mjs', '事件向量来源缺失与显式重嵌的真实 worker 及 HTTP 端点验证'],
   ['llm-request.mjs', '整理模型思考模式的实际请求序列化与默认兼容行为，使用 node:test'],
+  ['outcome-recall.mjs', 'node:test 在临时空间验证进展来源、当前偏好与插件注入'],
+  ['conversation-plan.mjs', 'node:test 在临时空间测试人物归属、上下文、历史变更和分批补录'],
+  ['usage-meter.mjs', 'node:test 使用独立用量样本核对计费'],
   ['continuity.mjs', '角色念想及待办重启、可选备份和场合隔离，node:test 管理真实临时 worker'],
   ['temporal-memory.mjs', '时间事实迁移、当前位置和明确纠正的 node:test 真实存储验证'],
   ['portable-memory-data.mjs', 'Isolated snapshot and recall integration with node:test'],
@@ -79,6 +83,10 @@ const NODE_TEST_ONLY = new Map([
   ['standalone-service.mjs', '独立协议端到端凭据、多项目隔离、显式共享撤销、采用确认、HTTP 与持久任务恢复，使用 node:test 生命周期隔离临时目录与服务器'],
   ['agent-managed-service.mjs', '使用 node:test 启动独立服务和两个模拟宿主，验证共享服务的退出条件与锁清理'],
   ['standalone-migration.mjs', '离线旁置迁移与回退导出的持久正确性：完整资产、哈希漂移、外部原料与路径交叠拒绝，使用 node:test 临时目录且不定义本地 helper'],
+  ['review-console.mjs', '审查台待审词枚举、过滤、干跑与「实体名字不许在这里删」硬约束，node:test 管理临时 HTTP 服务'],
+  ['automatic-default-natural.mjs', '自动注入默认走自然召回（用插件真实请求形状，不带 natural/limit）与块内人名压短，node:test 管理临时库'],
+  ['ambiguous-name-arbitration.mjs', '同名歧义裁决：本群槽优先于外群大户、裁决命中须真的出档案、5 人以上同名弃权并明说，node:test 管理临时库'],
+  ['shortname-register.mjs', '短名前缀登记的分类判据：整串昵称不当短名、registry 旧绑定必须报 rebind、单字/通用词/装饰括号拦在 unsafe，node:test 跑真实 CLI 与临时 fixture'],
   ['standalone-engine.mjs', '独立空间 worker 的真实消息、事实、检索与整理闭环及持久隔离，使用 node:test 管理 worker 和临时根目录'],
   ['standalone-history-index.mjs', '历史词法索引的建索引、覆盖度、按原话检索、原料增长后水位、重建任务与进度回传，node:test 管理临时库根与真实 worker'],
   ['settings-editor.mjs', '独立配置编辑的 node:test 验证：原文件保留、密钥不回显、CAS 冲突、写盘失败，以及真实 HTTP 来源和实例约束'],
@@ -131,7 +139,10 @@ const NODE_TEST_ONLY = new Map([
   ['quality-regression.mjs', '票 05 质量回归：before/after 快照与历史基线逐字可比、三态零外部模型请求、精排不可用时回落票 03 原序；直接驱动导出的 applyRecallPolicy，用 node:test 子测试'],
   ['recall-policy.mjs', '票 03 多信号重排策略层：RRF / 归一化加权 / 曝光降权，以及 C7「/search 恰好四条召回路径、每处都 await」的源码守卫；分支数必须从路由表反向盘点，用 node:test 子测试'],
   ['rerank-backend.mjs', '票 04 外部精排客户端：stub 五情形、响应形状兼容、配置严格性、超时与连续降级内存熔断、四处白名单源码守卫；I/O 不渗纯函数层，用 node:test 子测试'],
-  ['second-agent.mjs', '票 06 第二个 Agent 接入样例：真实起服务跑 messages→recall→adoptions，并断言样例不含平台专名、只走公开 v1；证明协议解耦，用 node:test 子测试']
+  ['second-agent.mjs', '票 06 第二个 Agent 接入样例：真实起服务跑 messages→recall→adoptions，并断言样例不含平台专名、只走公开 v1；证明协议解耦，用 node:test 子测试'],
+  // ⚠️ 下面这条由主 Agent 在「角色做事经验」落地时新增，2026-11-24 临时收尾时补齐登记：
+  //    文件落地时没同步本名单，守卫因此报红（归属完备）。
+  ['experiences.mjs', '角色做事经验（experience-memory）：能力发现、独立样本与同源样本的 verified 判据、taught/corrected/withdrawn 状态机、自动取用的关键词全命中与唯一匹配、跨角色/跨场合隔离（跨场合只回摘要与版本、不带证据）、expectedRevision 冲突 409，以及整包备份恢复后的版本续存 —— 失败形态全是**静默的**：跨场合多回一条证据就是社死级泄漏、状态机错一步就是"看起来记着、其实已撤回"，只能靠真实 handle/备份链路的端点级断言，用 node:test 管理临时根']
 ]);
 
 // ── 提取：共享模块里的 ok 声明（只此一份）────────────────────────────────────

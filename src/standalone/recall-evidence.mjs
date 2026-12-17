@@ -37,6 +37,10 @@ export function recallEvidence({ query, chatKey, conversationId, messages, items
     ranking.push({ message, matched, score });
   }
   ranking.sort((a, b) => b.score - a.score || b.message.timestamp - a.message.timestamp);
+  return renderEvidence(ranking, chatKey, normalizer);
+}
+
+export function renderEvidence(ranking, chatKey, normalizer) {
   const result = [];
   for (const { message, matched, score } of ranking) {
     if (result.length === MAX_EVIDENCE) break;

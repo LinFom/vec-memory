@@ -178,6 +178,15 @@ test('real HTTP empty-library workflow survives restart and isolates projects',a
   let recall=await api(token,'spaces/personal/recall','POST',{query:'绿茶',scope,conversationId:'chat'});assert(recall.items.some(i=>i.layer==='semantic'));assert.equal((await api(token,'spaces/personal/adoptions','POST',{receiptId:recall.receiptId,itemIds:recall.items.map(i=>i.id)})).ok,true);
   assert.equal((await api(token,'spaces/personal/recall','POST',{scope:{kind:'group',id:'public'}})).items.length,0);
   await runtime.close();runtime=createStandaloneServer({root});await listen();
+  const directory = await api(admin,'spaces/personal/workspace','POST',{action:'state'});
+  assert.equal(directory.accounts.find(account => account.id === 'alice').displayName, 'Alice');
+  const person = await api(admin,'spaces/personal/people','POST',{actorId:'alice',allScopes:true});
+  assert.equal(person.status, 200);
+  assert.ok([...person.profiles, ...person.impressions].some(item => item.value === '喜欢喝绿茶' || item.text === '喜欢喝绿茶'));
+  assert.equal((await api(token,'spaces/personal/people','POST',{actorId:'alice',allScopes:true})).status,403);
+  assert.equal((await api(admin,'spaces/personal/people','POST',{actorId:'alice',scope:{kind:'group',id:''}})).code,'INVALID_SCOPE');
+  assert.equal((await api(admin,'spaces/personal/status','GET')).messages,1);
+  assert.equal((await api(admin,'spaces/personal/readiness','GET')).messageJournal,'cold');
   assert.equal((await api(token,'spaces/personal/messages','POST',{messages:[message]})).duplicates,1);
   recall=await api(token,'spaces/personal/recall','POST',{query:'绿茶',scope});assert(recall.items.some(i=>i.layer==='semantic'));
   const task=await api(token,'spaces/personal/jobs','POST',{type:'consolidate'});

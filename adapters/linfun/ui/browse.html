@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>记忆库</title>
+<style>
+  /* 内联 style 是允许的（CSP `style-src 'self' 'unsafe-inline'`），
+     `script-src 'self'` 只禁内联脚本 —— 所以脚本必须外链 browse.js。 */
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex; flex-direction: column;
+    background: #fdfdfb; color: #1f1f1d;
+    font: 13px/1.6 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    body { background: #17171a; color: #e8e6e1; }
+    .bar { border-bottom-color: #2c2c30 !important; }
+    .bar a, #hint a { color: #7ab3e8; }
+    #hint, #hint .big { color: inherit !important; }
+    #hint code { background: #24242a !important; }
+    button { background: #24242a !important; color: #e8e6e1 !important; border-color: #34343a !important; }
+  }
+  .bar {
+    flex: none; display: flex; align-items: center; gap: 10px;
+    padding: 7px 12px; border-bottom: 1px solid #e2dfd7;
+    font-size: 12.5px;
+  }
+  .dot {
+    width: 7px; height: 7px; border-radius: 50%; flex: none;
+    background: #b9b5ab;
+  }
+  .dot.ok { background: #0f6e56; }
+  .dot.err { background: #c0392b; }
+  .dot.warn { background: #b7791f; }
+  #stat { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #stat b { font-weight: 600; }
+  .bar a { color: #185fa5; text-decoration: none; white-space: nowrap; }
+  .bar a:hover { text-decoration: underline; }
+  button {
+    font: inherit; font-size: 12.5px; padding: 2px 10px; cursor: pointer;
+    border: 1px solid #d6d2c8; border-radius: 6px; background: #fff; color: #1f1f1d;
+  }
+  button:hover { border-color: #b9b5ab; }
+  /* 状态提示条（browse.js 的 noteBar）：插在 iframe 与状态条之间，不占 iframe 高度 */
+  .mem-note {
+    flex: none; padding: 6px 12px; font-size: 12px; line-height: 1.6;
+    background: #eef2f8; color: #3d4a5c; border-bottom: 1px solid #e2dfd7;
+  }
+  .mem-note.warn { background: #faece7; color: #993c1d; }
+  @media (prefers-color-scheme: dark) {
+    .mem-note { background: #1d2431; color: #b9c6d8; border-bottom-color: #2c2c30; }
+    .mem-note.warn { background: #2c1a19; color: #ef8b80; }
+  }
+  #frame { flex: 1; min-height: 0; width: 100%; border: 0; background: transparent; }
+  button:disabled { opacity: .55; cursor: wait; }
+  #hint p { margin: 10px 0 0; }
+  @media (max-width: 420px) {
+    .bar { flex-wrap: wrap; gap: 6px 10px; }
+    #stat { flex-basis: calc(100% - 24px); }
+  }
+  #hint {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 10px; padding: 32px; text-align: center; color: #55534e;
+  }
+  #hint[hidden] { display: none; }
+  #hint .big { font-size: 15px; font-weight: 600; color: #1f1f1d; }
+  #hint code {
+    font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px;
+    background: #f2f0ea; padding: 1px 5px; border-radius: 4px; word-break: break-all;
+  }
+  #hint .tip { max-width: 560px; line-height: 1.8; }
+</style>
+</head>
+<body>
+
+<div class="bar">
+  <span class="dot" id="dot"></span>
+  <span id="stat" role="status">正在读取服务地址…</span>
+  <a id="open" href="#" target="_blank" rel="noopener noreferrer">新窗口打开</a>
+  <button type="button" id="retry">重新加载</button>
+</div>
+
+<iframe id="frame" title="记忆库管理页"></iframe>
+
+<div id="hint" hidden></div>
+
+<script src="browse.js"></script>
+</body>
+</html>

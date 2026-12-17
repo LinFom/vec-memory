@@ -875,12 +875,25 @@ export class Normalizer {
     });
 
     // ── 重建文本 ─────────────────────────────────────────────────────────
+    // [by:WorkBuddy] 2026-12-02 — `keepSurface`：认不出人时**留原文字**，不写 `〔X1234〕`。
+    // 背景：X 码是"这个词有多个主人 / 完全没认出来"时派生的临时编号（见 `_resolveTerm`）。
+    // 它在**当轮**合理（遮住身份），但一旦落进事实槽/事件摘要就永久坏掉：
+    //   · 编号是派生编号，重建词表后没人能反推它是谁；
+    //   · 注入时原样进提示词（实测 `KJ催〔X4882〕牢头〔X1689〕作息`），模型只看到乱码。
+    // 只对 `X####` 生效 —— `P####`/`G####` 是可反解的稳定编号，渲染时会换回名字。
+    const keepSurface = opts.keepSurface === true;
+    const keptTerms = new Set();
     hits.sort((a, b) => a.start - b.start);
     let out = '';
     let cursor = 0;
     for (const h of hits) {
       out += src.slice(cursor, h.start);
-      out += render(h.label);
+      if (keepSurface && h.term && /^X\d+$/.test(String(h.label))) {
+        out += src.slice(h.start, h.end);
+        keptTerms.add(h.term);
+      } else {
+        out += render(h.label);
+      }
       cursor = h.end;
     }
     out += src.slice(cursor);
@@ -932,7 +945,16 @@ export class Normalizer {
     };
     // 出口自检：写出去的东西里不许还留着**进轮时已知**的实体串（硬约束，不是建议）。
     // ⚠️ 判据用 `termsAtEntry`，不是"当前词表" —— 理由见本轮开头（自证不许用本轮产物）。
-    const leak = this.findLeakIn(result.text, termsAtEntry);
+    // ⚠️ `keepSurface` 主动留下的原文字要**从判据里摘掉**：那是调用方明确要保留的
+    //    （认不出的人写原名，否则就是 `〔X1234〕` 这种没人能反解的乱码）。
+    //    不摘掉的话每一处保留都会被自己的自检判成泄漏，等于这个开关不可用。
+    //    还要摘掉**被保留串包含的子串**：词表里同时有 `Klisting Johnson` 与 `Johnson`，
+    //    保留前者后后者仍在文本里，会报一个"假泄漏"（实测踩到）。
+    const keptList = [...keptTerms];
+    const leakTerms = keptTerms.size
+      ? termsAtEntry.filter(t => !keptTerms.has(t.term) && !keptList.some(k => k.includes(t.term)))
+      : termsAtEntry;
+    const leak = this.findLeakIn(result.text, leakTerms);
     if (leak) {
       result.clean = false;
       result.leak = leak;
@@ -1128,6 +1150,23 @@ export class Normalizer {
     if (r) r.hitCount = Math.max(r.hitCount, 5);
     this.pending.delete(t);
     return { term: t, confirmed: Boolean(r), wasPending: Boolean(p) };
+  }
+
+  /**
+   * 人工判定「这串不该再被当成实体名」：注册表与待审池一起摘掉。
+   *
+   * ⚠️ 只动 registry / pending，**不动 entities** —— 实体身上的名字是身份真值，
+   * 摘它要走 `entity-names` 的改绑/删除（那边会同步三份文件并重装词表）。
+   * 所以调用方必须先确认这个词没被任何实体声称，否则「删了等于没删」。
+   * 必须清 `_termCache`：`_termList()` 把 registry 也编进匹配项，不清就是删了还照旧替换。
+   */
+  drop(term) {
+    const t = String(term);
+    const wasPending = this.pending.delete(t);
+    const entry = this.registry.get(t);
+    if (entry) this.registry.delete(t);
+    this._termCache = null;
+    return { term: t, dropped: Boolean(entry), wasPending, label: entry?.label || null };
   }
 
   /** 走一遍匹配用的项表（长串优先 + 词表 > 注册表 > 兜底）。缓存到下一次变更。 */

@@ -9,6 +9,7 @@ import { DurableLog } from '../src/core/durable-log.mjs';
 import { createSpaceEngine } from '../src/standalone/engine.mjs';
 import { canonicalMessages, canonicalEntities, canonicalChatKey } from '../src/core/input-source.mjs';
 import { continuityTypes, exportContinuityRecords, supportsContinuity } from './continuity-records.mjs';
+import { exportRecentMemory, supportsRecentMemory, recentMemoryKind, recentUseKind } from './recent-memory-records.mjs';
 
 const segmentPath = /^records\/[a-z0-9][a-z0-9_-]{0,79}\.ndjson$/;
 const assetPath = /^assets\/[a-f0-9]{64}$/;
@@ -18,6 +19,7 @@ const inventory = new Map([
   ['input/entities.json', 'vec-memory.entity'],
   ['input/observations.jsonl', 'vec-memory.observation'],
   ...Array.from(continuityTypes, ([kind,{file}]) => [file,kind]),
+  ['input/recent-memory.jsonl', recentMemoryKind],
   ['input/memory-operations.jsonl', 'vec-memory.memory-operation'],
   ['input/correction-intents.jsonl', 'vec-memory.correction'],
   ['input/workspace.jsonl', 'vec-memory.workspace-operation'],
@@ -115,7 +117,7 @@ async function previewBundle(directory, onRecord = null) {
         }
         const tally = counts.get(record.kind) ?? { records: 0, unsupported: 0 };
         tally.records++;
-        if (!supportsMessage(record) && !supportsObservation(record) && !supportsContinuity(record)) tally.unsupported++;
+        if (!supportsMessage(record) && !supportsObservation(record) && !supportsContinuity(record) && !supportsRecentMemory(record)) tally.unsupported++;
         counts.set(record.kind, tally);
         if (onRecord) await onRecord(record);
         rows++;
@@ -289,6 +291,7 @@ export async function spacePortableRecords(source, namespace, includeObservation
     records.push(row.data.record);
   }
   records.push(...await exportContinuityRecords(source,namespace,{includeRoleNotes}));
+  records.push(...exportRecentMemory(source,namespace));
   const retained = await readOptionalJson(path.join(input, 'portable-retained.json'));
   if (retained) {
     if (!Array.isArray(retained)) throw Error('Invalid retained record file');
@@ -347,7 +350,7 @@ export async function exportMemoryMessages(source, destination, namespace, { inc
     createdAt: new Date().toISOString(), sourceSpace: path.basename(path.resolve(source)),
     profile: 'evidence',
     datasets: Array.from(new Set([...inventory.values(), ...records.map(row => row.kind)]), kind =>
-      kind === 'vec-memory.message' || includeObservations && (kind === 'vec-memory.observation' || continuityTypes.has(kind) &&
+      kind === 'vec-memory.message' || includeObservations && (kind === 'vec-memory.observation' || kind === recentMemoryKind || kind === recentUseKind || continuityTypes.has(kind) &&
         (kind !== 'vec-memory.role-note' || includeRoleNotes))
         ? { kind, status: 'complete' }
         : records.some(row => row.kind === kind)

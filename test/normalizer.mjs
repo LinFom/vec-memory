@@ -775,6 +775,45 @@ head('短实体降权 · ≤3 位字母数字（2026-10-29 用户口径）');
 }
 
 // ═══════════════════════════════════════════════════════════════════════
+head('keepSurface · 认不出的人写原文字，不写 `〔X####〕`（2026-12-02 实测事故）');
+{
+  // 事故：整理时把"认不出是谁"写成了 `〔X1689〕` 这种派生编号，事后没人能反解，
+  // 而它又原样进了提示词（群里能看到 `KJ催〔X4882〕牢头〔X1689〕作息`）。
+  // 修法不是在渲染层洗，而是**写入时就别落编号**（这条约束唯一的用途就是落盘）。
+  const n = new Normalizer({ secret: SECRET });
+  n.setVocabulary([
+    { id: 'qq:9001', kind: 'person', surface: ['小鲸鱼'] },
+    { id: 'qq:9002', kind: 'person', surface: ['小鲸鱼'] },   // 同名 ⇒ 进 ambiguous
+    { id: 'qq:9003', kind: 'person', surface: ['沫钤'] }
+  ]);
+  const src = '小鲸鱼说沫钤明天来';
+
+  const plain = n.normalize(src, { context: 't', register: false });
+  ok(/〔X\d+〕/.test(plain.text), '默认口径：歧义名落成临时编号 X####（现状，供落盘以外的场合）',
+    `("${plain.text}")`);
+
+  const kept = n.normalize(src, { context: 't', register: false, keepSurface: true });
+  ok(kept.text.includes('小鲸鱼'), 'keepSurface：歧义名保留原文字（事实槽/事件摘要落盘用）',
+    `("${kept.text}")`);
+  ok(!/〔X\d+〕/.test(kept.text), 'keepSurface：输出里不再有 X 编号', `("${kept.text}")`);
+  ok(kept.text.includes(render(n.labelById.get('qq:9003'))),
+    '已知实体照常换成稳定编号（不是"整段原文照抄"）', `("${kept.text}")`);
+
+  // 同名子串：保留 `Klisting Johnson` 时，词表里另有 `Johnson`，自检不能报"假泄漏"
+  const n2 = new Normalizer({ secret: SECRET });
+  n2.setVocabulary([
+    { id: 'qq:9101', kind: 'person', surface: ['Klisting Johnson'] },
+    { id: 'qq:9102', kind: 'person', surface: ['Klisting Johnson'] },
+    { id: 'qq:9103', kind: 'person', surface: ['Johnson'] }
+  ]);
+  let threw = null;
+  try { n2.normalize('Klisting Johnson 来了', { context: 't', register: false, keepSurface: true }); }
+  catch (err) { threw = err; }
+  ok(threw === null, '保留串里含另一个词条（Johnson）时，出口自检不许误判成泄漏',
+    `(${threw?.code || 'ok'}: ${String(threw?.message || '').slice(0, 50)})`);
+}
+
+// ═══════════════════════════════════════════════════════════════════════
 console.log(`\n${'═'.repeat(64)}`);
 console.log(`归一化器自检结果：${tally.pass} 通过 / ${tally.fail} 失败`);
 console.log(`${'═'.repeat(64)}`);

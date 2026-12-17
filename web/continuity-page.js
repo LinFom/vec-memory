@@ -10,11 +10,11 @@ export function mountContinuity(root,{space,scope,scopes,api,esc,toast}) {
   <form class="card" id="continuity-filter"><div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))">
     <label class="field">会话类型<select class="inp" name="scopeKind">${options([['private','私聊'],['group','群'],['channel','频道'],['game','游戏']],defaults.kind)}</select></label>
     <label class="field">会话 ID<input class="inp" name="scopeId" required value="${esc(defaults.id)}" list="continuity-scopes"><datalist id="continuity-scopes">${scopes.map(s=>`<option value="${esc(s.id)}">${esc(key(s))}</option>`).join('')}</datalist></label>
-    <label class="field">记录<select class="inp" name="kind">${options([['thought','念想'],['concern','心事'],['day','她的一天'],['task','待办约定'],['temporal','人物状态']],'thought')}</select></label>
+    <label class="field">记录<select class="inp" name="kind">${options([['experience','做事经验'],['thought','念想'],['concern','心事'],['day','她的一天'],['task','待办约定'],['temporal','人物状态']],'thought')}</select></label>
     <label class="field" data-role>角色 ID<input class="inp" name="roleId" placeholder="与接入配置中的角色一致"></label>
     <label class="field" data-status>状态<select class="inp" name="status">${options([['open','未结束'],['all','全部'],['completed','已完成'],['cancelled','已取消']],'open')}</select></label>
     <label class="field" data-person hidden>人物 ID<input class="inp" name="actorId"></label>
-    <label class="field" data-person hidden>属性<input class="inp" name="attribute" placeholder="如 residence"></label>
+    <label class="field" data-person hidden>属性<input class="inp" name="attribute" placeholder="留空查所有属性"></label>
     <label class="field" data-person hidden>视图<select class="inp" name="view"><option value="current">现状</option><option value="history">历史</option></select></label>
   </div><div class="row" style="margin-top:12px"><button class="btn primary">查询</button><span class="muted" id="continuity-status" role="status">选择会话、记录类型后查询。</span></div></form>
   <div class="card" id="continuity-list" aria-live="polite">尚未查询。</div>
@@ -25,6 +25,8 @@ export function mountContinuity(root,{space,scope,scopes,api,esc,toast}) {
     <label class="field" data-day hidden>时间<input class="inp" name="at" type="datetime-local"></label>
     <label class="field" data-person hidden>状态值<input class="inp" name="value" placeholder="须在来源原话中逐字出现"></label>
     <label class="field" data-person hidden>生效时间（原话明确时才填）<input class="inp" name="effectiveAt" type="datetime-local"></label>
+    <label class="field" data-person hidden>临时状态截止时间<input class="inp" name="expiresAt" type="datetime-local"></label>
+    <label class="field" data-person hidden>是否只发生一次<select class="inp" name="exception"><option value="no">更新状态</option><option value="yes">单次例外，仅留在历史</option></select></label>
     </div><p class="muted" style="margin:10px 0">待办、实际发生和人物状态需要原话证据。念想、心事与虚构不会进入普通召回。时间按本机时区输入。</p>
     <button class="btn primary">保存</button>
   </form></details>`;
@@ -36,35 +38,45 @@ export function mountContinuity(root,{space,scope,scopes,api,esc,toast}) {
   function context() {
     if(!field('scopeId'))throw Error('先选择会话');
     const kind=field('kind'),ctx={scope:{kind:field('scopeKind'),id:field('scopeId')}};
-    if(['thought','concern','day'].includes(kind)){
+    if(['experience','thought','concern','day'].includes(kind)){
       if(!field('roleId'))throw Error('请填写接入配置中的角色 ID');
-      Object.assign(ctx,{roleId:field('roleId'),kind});
+      ctx.roleId=field('roleId');
+      if(kind!=='experience')ctx.kind=kind;
     }
     if(kind==='temporal'){
-      if(!field('actorId')||!field('attribute'))throw Error('人物状态需要人物 ID 和属性');
+      if(!field('actorId'))throw Error('请填写人物 ID');
       Object.assign(ctx,{actorId:field('actorId'),attribute:field('attribute')});
     }
-    return {kind,ctx,route:'spaces/'+encodeURIComponent(space)+'/'+(kind==='task'?'continuity-tasks':kind==='temporal'?'temporal-memory':'role-notes')};
+    return {kind,ctx,route:'spaces/'+encodeURIComponent(space)+'/'+(kind==='experience'?'experiences':kind==='task'?'continuity-tasks':kind==='temporal'?'temporal-memory':'role-notes')};
   }
   function stateFields() {
     const kind=field('kind');epoch++;rows=[];list.textContent='条件已改变，请重新查询。';
+    writer.closest('details').hidden=kind==='experience';
     for(const el of root.querySelectorAll('[data-role]'))el.hidden=['task','temporal'].includes(kind);
     for(const el of root.querySelectorAll('[data-person]'))el.hidden=kind!=='temporal';
     for(const el of root.querySelectorAll('[data-day]'))el.hidden=kind!=='day';
-    for(const el of root.querySelectorAll('[data-note],[data-status]'))el.hidden=kind==='temporal';
+    for(const el of root.querySelectorAll('[data-note],[data-status]'))el.hidden=['temporal','experience'].includes(kind);
   }
   filter.onchange=stateFields;
-  async function query() {
+  async function query(offset=0) {
     const n=++epoch,{kind,ctx,route}=context();status.textContent='正在查询…';
-    const result=await api(route+'/query','POST',{...ctx,...(kind==='temporal'?{view:field('view')}:{status:field('status')})});
+    const result=await api(route+'/query','POST',{...ctx,...(kind==='experience'?{offset,includeWithdrawn:true}:kind==='temporal'?{view:field('view'),allAttributes:!ctx.attribute}:{status:field('status')})});
     if(!root.isConnected||n!==epoch)return;
     rows=result.items||[];status.textContent=`${rows.length} 条记录`;
-    const labels={open:'未结束',completed:'已完成',cancelled:'已取消',planned:'计划',occurred:'实际发生',fictional:'虚构'};
+    const labels={taught:'待试',tested:'已试',verified:'已验证',corrected:'已修正',withdrawn:'已撤回',open:'未结束',completed:'已完成',cancelled:'已取消',planned:'计划',occurred:'实际发生',fictional:'虚构'};
     list.innerHTML=rows.length?`<div class="table-wrap"><table><thead><tr><th>内容</th><th>状态 / 时间</th><th>来源与版本</th><th>操作</th></tr></thead><tbody>${rows.map((row,i)=>`<tr>
-      <td style="white-space:pre-wrap;min-width:180px">${esc(row.text??row.value)}</td>
-      <td>${esc(labels[row.dayKind]||labels[row.status]||'人物状态')}${row.at!=null?'<br>'+esc(new Date(row.at).toLocaleString('zh-CN')):''}${row.statedAt!=null?'<br>'+esc(new Date(row.statedAt).toLocaleString('zh-CN')):''}</td>
-      <td><details><summary>${esc(row.id)}${row.revision?' · v'+esc(row.revision):''}</summary><pre>${esc(JSON.stringify(row.sourceRefs||[],null,2))}</pre></details></td>
+      <td style="white-space:pre-wrap;min-width:180px">${esc((row.attribute?row.attribute+' · ':'')+(row.text??row.value??row.summary))}</td>
+      <td>${esc(row.exception?'单次例外':row.expiresAt?'临时状态 · 截止 '+new Date(row.expiresAt).toLocaleString('zh-CN'):labels[row.dayKind]||labels[row.status]||'人物状态')}${kind==='experience'?'<br>'+esc(row.conditions):''}${row.at!=null?'<br>'+esc(new Date(row.at).toLocaleString('zh-CN')):''}${row.statedAt!=null?'<br>'+esc(new Date(row.statedAt).toLocaleString('zh-CN')):''}</td>
+      <td><details><summary>${esc(row.id)}${row.revision?' · v'+esc(row.revision):''}</summary><pre>${esc(JSON.stringify(row.evidenceRefs||row.sourceRefs||[],null,2))}</pre></details></td>
       <td>${kind==='temporal'?`<button class="btn sm" data-retract="${i}">纠正撤回</button>`:row.status==='open'?`<button class="btn sm" data-complete="${i}">完成</button> <button class="btn sm" data-cancel="${i}">取消</button>${row.dayKind==='planned'?` <button class="btn sm" data-occur="${i}">记录发生</button>`:''}`:'—'}</td></tr>`).join('')}</tbody></table></div>`:'这个会话和角色下暂无符合条件的记录。';
+    if(kind==='experience' && (offset || result.nextOffset!=null)){
+      status.textContent=`第 ${offset+1} 至 ${offset+rows.length} 条`;
+      for(const [label,target] of [['上一页',offset ? Math.max(0,offset-20) : null],['下一页',result.nextOffset]]){
+        if(target==null)continue;
+        const button=document.createElement('button');button.className='btn sm';button.textContent=label;
+        button.onclick=e=>{e.stopPropagation();void run(()=>query(target));};list.append(button);
+      }
+    }
   }
   async function run(fn) {try{await fn();}catch(e){if(root.isConnected){status.textContent=e.message;toast(e.message,'err');}}}
   filter.onsubmit=e=>{e.preventDefault();void run(query);};
@@ -83,7 +95,10 @@ export function mountContinuity(root,{space,scope,scopes,api,esc,toast}) {
     const {kind,ctx,route}=context(),data=new FormData(writer),payload={...ctx};
     const source=String(data.get('messageId')).trim();if(source)payload.messageId=source;
     if(kind==='temporal'){
+      if(!ctx.attribute)throw Error('新增状态时请在上方填写属性名称');
       payload.value=String(data.get('value')).trim();
+      if(data.get('expiresAt'))payload.expiresAt=new Date(data.get('expiresAt')).getTime();
+      if(data.get('exception')==='yes')payload.exception=true;
       if(data.get('effectiveAt'))payload.effectiveAt=new Date(data.get('effectiveAt')).getTime();
     }else payload.text=String(data.get('text')).trim();
     if(kind==='day'){
@@ -98,7 +113,7 @@ export function mountContinuity(root,{space,scope,scopes,api,esc,toast}) {
     const {kind,ctx,route}=context(),payload={...ctx};
     if(action==='retract'){
       const source=writer.elements.messageId.value.trim();if(!source)throw Error('请先在新增区域填写纠正原话的消息 ID');
-      Object.assign(payload,{action:'retract',targetId:row.id,messageId:source});
+      Object.assign(payload,{attribute:row.attribute||ctx.attribute,action:'retract',targetId:row.id,messageId:source});
     }else{
       Object.assign(payload,{id:row.id,expectedRevision:row.revision});
       if(action==='occur'){

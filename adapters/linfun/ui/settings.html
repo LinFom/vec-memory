@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>向量记忆库设置</title>
+<!--
+  [by:WorkBuddy] 2026-11-12 · 为 linfun-agent 0.4.9.3 重写的设置面板。
+
+  为什么整份重写（洛版 ui/index.html + rpc.js 不能复用）：
+    ① 洛版面板是 **opaque origin iframe**（`sandbox="allow-scripts"` 无
+       `allow-same-origin`），数据全靠 JSON-RPC 握手走宿主 rpc-bridge 的
+       `ctx.call`；新库没有 rpc-bridge，也没有 `ctx.call`
+       （`createSkillApi()` 的键是逐个列出来的，`plugin-loader.js:635-773`）。
+    ② 新库面板是**同源** iframe（`skills/panel.js` 的 `panelCsp()` 只给
+       `frame-ancestors 'self'`，**不发 sandbox**）⇒ 直接 `fetch` 同源接口就行，
+       比 RPC 简单一个数量级。
+    ③ 但 CSP 是 `connect-src 'self'` ⇒ **只能打控制台自己的源**（3210/3211），
+       打不到 vec-memory 服务（8088/8091，不同端口＝不同源）。
+       所以这一页**只做设置**，不做记忆浏览 —— 浏览去服务自带管理页。
+
+  三条纪律：
+    · 不写内联 <script>、不写 onclick（`script-src 'self'`，内联一律被拦，
+      而且拦得**无声无息**：页面只是「点了没反应」）；
+    · 密钥字段（configSchema.secret）**只在用户真改了才提交** —— 宿主路由虽然
+      也会把 '******'/空串当"不修改"跳过（`routes/skills.js:472-474`），但那是
+      第二道闸，面板自己不该先制造一次"看起来像要覆盖"的请求；
+    · 表单**从 /api/skills 现场读 configSchema 渲染**，不在这里硬编码 50 个字段
+      —— 洛版那份 57KB 的 ui/index.js 就是硬编码的代价（加一个设置键要改两处，
+      漏一处＝那个键在界面上消失且不报错）。
+-->
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #ffffff; --bg2: #f6f7f9; --bg3: #eef0f4;
+    --text: #1c1f23; --muted: #5b6470; --faint: #8a939e;
+    --border: #dfe3e9; --accent: #2f6fed; --ok: #1a8754; --warn: #b25d00; --err: #c02b2b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1b1d21; --bg2: #23262b; --bg3: #2b2f35;
+      --text: #e7eaee; --muted: #a7b0bb; --faint: #7d8792;
+      --border: #363b42; --accent: #6f9bff; --ok: #4cc38a; --warn: #e0a030; --err: #ff6b6b;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 14px 16px 40px;
+    background: var(--bg); color: var(--text);
+    font: 13px/1.6 -apple-system, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  header { position: sticky; top: 0; z-index: 5; background: var(--bg); padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+  h1 { font-size: 15px; margin: 0 0 6px; font-weight: 600; }
+  .status { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted); }
+  .status b { font-weight: 600; color: var(--text); }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 4px; vertical-align: 1px; background: var(--faint); }
+  .dot.ok { background: var(--ok); } .dot.err { background: var(--err); } .dot.warn { background: var(--warn); }
+  .toolbar { display: flex; gap: 8px; align-items: center; margin: 10px 0 0; }
+  input[type="search"] {
+    flex: 1; padding: 6px 9px; border: 1px solid var(--border); border-radius: 6px;
+    background: var(--bg2); color: var(--text); font: inherit;
+  }
+  input[type="search"]:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  button {
+    padding: 6px 12px; border: 1px solid var(--border); border-radius: 6px;
+    background: var(--bg2); color: var(--text); font: inherit; cursor: pointer;
+  }
+  button:hover { background: var(--bg3); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .row { display: grid; grid-template-columns: 1fr; gap: 2px; padding: 9px 0; border-bottom: 1px dashed var(--border); }
+  .row:last-child { border-bottom: none; }
+  .row .top { display: flex; align-items: center; gap: 10px; }
+  .row label { flex: 1; font-weight: 500; }
+  .row .key { font-size: 11px; color: var(--faint); font-family: ui-monospace, Consolas, monospace; }
+  .row .desc { font-size: 11.5px; color: var(--muted); white-space: pre-wrap; }
+  .row .ctl { flex: 0 0 auto; min-width: 190px; display: flex; justify-content: flex-end; }
+  .ctl input[type="text"], .ctl input[type="password"], .ctl input[type="number"], .ctl select {
+    width: 190px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px;
+    background: var(--bg2); color: var(--text); font: inherit;
+  }
+  .ctl input:focus, .ctl select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .ctl input[disabled] { opacity: .5; }
+  .switch { width: 40px; height: 22px; border-radius: 11px; border: 1px solid var(--border); background: var(--bg3); position: relative; cursor: pointer; }
+  .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--faint); transition: left .15s, background .15s; }
+  .switch[aria-checked="true"] { background: color-mix(in srgb, var(--accent) 30%, var(--bg3)); border-color: var(--accent); }
+  .switch[aria-checked="true"]::after { left: 20px; background: var(--accent); }
+  .grouphead { margin: 18px 0 2px; font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: .04em; }
+  .save {
+    position: fixed; left: 0; right: 0; bottom: 0; padding: 8px 16px;
+    display: flex; gap: 10px; align-items: center;
+    background: var(--bg2); border-top: 1px solid var(--border); font-size: 12px; color: var(--muted);
+  }
+  .save .msg { flex: 1; }
+  .save .msg.err { color: var(--err); }
+  .save .msg.ok { color: var(--ok); }
+  .empty { padding: 24px 0; color: var(--faint); text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>向量记忆库</h1>
+  <div class="status" id="status"><span>正在读取…</span></div>
+  <div class="toolbar">
+    <input type="search" id="q" placeholder="过滤设置项（支持键名与说明文字）">
+    <button id="reload" type="button">重新载入</button>
+  </div>
+</header>
+<main id="form"><div class="empty">正在载入设置…</div></main>
+<div class="save">
+  <span class="msg" id="msg"></span>
+  <button class="primary" id="save" type="button">立即保存</button>
+</div>
+<script type="module" src="./settings.js"></script>
+</body>
+</html>

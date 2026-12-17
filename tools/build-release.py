@@ -14,11 +14,11 @@ from pathlib import Path
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parent.parent
-DIRECTORIES = {'src', 'web', 'tools', 'docs', 'openapi', 'examples', 'test', 'adapters', 'interop'}
+DIRECTORIES = {'src', 'web', 'tools', 'docs', 'openapi', 'examples', 'test', 'adapters', 'interop', 'spike'}
 ROOT_FILES = {'package.json', 'package-lock.json', 'README.md', 'CONTEXT.md',
               'PROTOCOL.md', 'LICENSE', 'LICENSE.md', 'install.cmd', 'init.cmd', 'start.cmd'}
 GUIDE = 'docs/安装与接入手册.md'
-ADAPTER_FILES = ('index.js', 'plugin.json', 'settings-ui.js', 'memory-page.js', 'protocol-v1.mjs', 'service-start.mjs')
+
 
 
 def git(*args):
@@ -106,16 +106,11 @@ def main():
     if any(p.exists() for p in (service, adapter, sharing, guide, sums)):
         raise SystemExit('Refusing to overwrite existing release artifacts')
     archive(service, f'vec-memory-{version}', payload, metadata, timestamp)
-    adapter_payload = {name: (ROOT / 'adapters/qq-agent' / name).read_bytes() for name in ADAPTER_FILES}
-    adapter_payload['README.md'] = (
-        '# QQ-Agent adapter ' + version + '\n\n'
-        'Install memory-vec/ in the compatible host plugins/ directory.\n'
-        'Configure protocolV1=true, serviceBaseURL=http://127.0.0.1:8091, '
-        'spaceId and the PROJECT serviceToken in host settings.\n'
-        'Defaults retain legacy compatibility; configuration is required.\n'
-        'The service must be installed and started separately.\n\n'
-        '中文完整手册：https://github.com/LinFom/vec-memory/blob/' + commit + '/'
-        + quote(GUIDE) + '\n').encode('utf-8')
+    adapter_payload = {name.removeprefix('adapters/linfun/'): data
+                       for name, data in payload.items() if name.startswith('adapters/linfun/')}
+    if not {'index.js', 'plugin.json', 'protocol-v1.mjs', 'service-start.mjs',
+            'experience.mjs', 'continuity.mjs', 'recall-context.mjs', 'README.md'} <= adapter_payload.keys():
+        raise SystemExit('Incomplete LinFun adapter')
     archive(adapter, 'memory-vec', adapter_payload,
             {**metadata, 'format': 'vec-memory-qq-adapter-release'}, timestamp)
     guide.write_bytes(guide_links(payload[GUIDE], commit))
@@ -132,7 +127,7 @@ def main():
             '要恢复“必须给凭据”，用 --require-auth 启动（管理员凭据在 init 时打印过一次，也可在数据目录重置）。\n'
             '需要自行安装 Node.js >=22.5，首次 npm ci 需要联网。本包不含 Node、依赖、模型或个人记忆。\n'
             '升级已有实例时保留原数据目录，不要重新初始化；先做备份。\n\n'
-            'QQ-Agent：另外的适配器压缩包只包含插件，必须先启动服务，再按手册配置项目凭据与空间。\n\n'
+            'LinFun QQ Agent：另外的适配器压缩包只包含插件，必须先启动服务，再按手册配置项目凭据与空间。\n\n'
             '学习参考：阅读完整设计文档、项目客观评估及 docs/；协议在 openapi/，接入代码在 examples/。\n'
             '服务源码和全部测试在主发行包中。文档可离线阅读，仓库链接需要联网。\n\n'
             '公开仓库：https://github.com/LinFom/vec-memory\n'
@@ -149,7 +144,7 @@ def main():
     archive(sharing, f'vec-memory-{version}-share', share_payload,
             {**metadata, 'format': 'vec-memory-sharing-release'}, timestamp)
     sums.write_text(''.join(digest(p.read_bytes()) + '  ' + p.name + '\n'
-                            for p in (service, adapter, sharing, guide)), encoding='utf-8')
+                            for p in (service, adapter, sharing)), encoding='utf-8')
     print(json.dumps({'version': version, 'sourceCommit': commit, 'artifacts': [
         {'file': str(p), 'bytes': p.stat().st_size, 'sha256': digest(p.read_bytes())}
         for p in (service, adapter, sharing, guide, sums)]}, ensure_ascii=False, indent=2))

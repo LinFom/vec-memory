@@ -155,7 +155,7 @@ test('宿主解析：跑的是当前消费者，不是旧树副本（票 14）',
   }
 });
 
-test('检查点节律：every=N 时第 N 轮首触发，且带哨兵与工具名；触发后重新计数', { skip: SKIP }, async () => {
+test('检查点节律：every=N 时第 N 轮首触发，且只含可读提示；触发后重新计数', { skip: SKIP }, async () => {
   const r = await runScenario(
     { rememberCheckpointEvery: 3 },
     [
@@ -175,7 +175,7 @@ test('检查点节律：every=N 时第 N 轮首触发，且带哨兵与工具名
   assert.equal(r[5].added, true, '重新计满 3 轮后应再次触发');
   // 触发形态：user 角色（近因位置）+ 哨兵（复用读侧幂等）+ 是独立追加的消息
   assert.equal(r[2].lastRole, 'user');
-  assert.equal(r[2].sentinel, true, '检查点必须带 INJECT_SENTINEL（否则下一 round 的 /inject dup-skip 失效 → 重复注入）');
+  assert.equal(r[2].sentinel, false, '检查点不向模型显示内部标记');
   assert.equal(r[2].msgCount, 3, '检查点应作为末尾新消息追加（sys+user+检查点）');
 });
 
@@ -377,7 +377,7 @@ test('矛盾信封：ok:false + injected:true + 非空 block ⇒ 不注入、不
     const s = r[0];
     const user = roleText(s, 'user');
     assert.equal(s.msgCount, 2, '对照：成功信封同样是「改写」，不是「追加」');
-    assert.equal(countOf(user, INJECT_SENTINEL), 1, '对照：ok:true 时块必须进去（否则上面那条是哑断言）');
+    assert.equal(countOf(user, INJECT_SENTINEL), 0, '成功响应也应剥离内部标记');
     assert.ok(user.includes('伪造属性段'), '对照：ok:true 时块正文必须在');
     assert.equal(good.hits.filter((h) => h.includes('/inject/ack')).length, 1,
       '对照：成功信封**必须**发采用确认 —— 否则上面"不得发"那条在"永远不会发"的实现上也绿');
@@ -403,13 +403,13 @@ test('注入位置：成功信封 ⇒ 追加到最后一条 user，不新增消�
     // 而 `index.js:1131` 的注释写的也是"追加进最后一个 user"。按名字断言就会测错。
     // 这条断言的价值就在这里：把"名字说的是 A、做的是 B"钉住，改实现时先看这句话。
     assert.equal(s.msgCount, 2, '注入是「改写已有消息」，不是「追加一条新消息」');
-    assert.equal(s.sentinelUser, true, '块必须落在最后一条 user 上（近因位置，与检查点同一套设计）');
+    assert.equal(s.sentinelUser, false, '注入内容不泄露内部标记');
     assert.equal(s.sentinelSys, false, 'system 不得被改写（改写 system 会污染本轮全部 round 的指令层）');
     assert.equal(s.lastRole, 'user');
     // 内容级：块是**拼在原有文本之后**的，原文一个字都不能被吃掉。
     // 顺序是「注入先、记人节后」（钩子里 `injectMemories` 先跑、`maybeCheckpoint` 后跑）
     // ⇒ 剥掉记人节之后剩下的必须**正好**是「原文 + 空行 + 服务端块」。
-    assert.equal(stripGuide(user), 'u\n\n<!--mv-inject-->\n测试属性段',
+    assert.equal(stripGuide(user), 'u\n\n测试属性段',
       '剥掉记人节后必须是原文 + 块，一字不多一字不少');
 
   } finally {
@@ -626,7 +626,7 @@ const HARNESS_SRC = [
   "  const sysAll = messages.filter((m) => m.role === 'system').map(txt).join('\\n');",
   "  const userAll = messages.filter((m) => m.role === 'user').map(txt).join('\\n');",
   "  out.push({",
-  "    added: txt(last).includes('mv-inject') && txt(last).includes('回头想想'),",
+  "    added: txt(last).startsWith('【回头想想】') && txt(last).includes('记忆工具'),",
   "    sentinel: txt(last).includes('mv-inject'),",
   "    sentinelAny: messages.some((m) => txt(m).includes('mv-inject')),",
   "    sentinelSys: sysAll.includes('mv-inject'),",

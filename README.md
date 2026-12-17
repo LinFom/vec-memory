@@ -4,6 +4,14 @@
 
 每个项目使用独立记忆空间。空间所有者可以授权其他项目读取；接入方必须显式选择共享空间。身份、原料、缓存、后台整理和采用记录均按空间隔离。
 
+## 0.35.0
+
+自动召回可结合说话人、提及对象和前文，区分当前状态与历史说法。追问计划进展时，可沿回复查找结果和原话来源。控制台支持核对人物别名、比较召回结果、检查事件覆盖并按会话补录。详见[接入协议](PROTOCOL.md)和[进展召回范围](docs/outcome-recall.md)。
+
+[发行页](https://github.com/LinFom/vec-memory/releases/latest)提供完整分享包、服务源码和 LinFun 专用插件。LinFun 使用 [adapters/linfun](adapters/linfun)，通用 QQ-Agent 使用 [adapters/qq-agent](adapters/qq-agent)。升级时备份并保留原数据目录，重新执行 `npm ci` 后启动，已有库无需重新初始化。
+
+### 历史版本
+
 0.32.1 将自动人物印象收紧为合计最多两条关键词线索，补齐“A 谈 B、B 未发言”的识别与建档；更多信息由记忆工具主动查询。见[补丁说明与验证范围](docs/third-person-recall-0.32.1.md)。
 
 ## 启动

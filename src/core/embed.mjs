@@ -1,3 +1,4 @@
+import { recordMemory } from './usage-meter.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 // 嵌入客户端 —— 只做一件事：把文本批量换成向量，并且**失败时报得清清楚楚**。
 //
@@ -260,6 +261,7 @@ export async function embedTexts(texts, ep) {
         } catch {
           throw new EmbedError('BAD_JSON', `嵌入端点返回的不是 JSON：${text.slice(0, 200)}`);
         }
+        recordMemory('embed', apiKey, body.model, parsed?.usage, url);
         const data = Array.isArray(parsed?.data) ? parsed.data : null;
         if (!data || data.length !== slice.length) {
           throw new EmbedError(

@@ -241,7 +241,7 @@ export function createService({ root, engineFactory = createSpaceEngine, localAd
           for (const spaceId of spaceIds) permit(latest, actor, spaceId, write);
         }
         const finish = value => ({ status: 200, body: { ok: true, ...value } });
-        if (parts[2] === 'version' && method === 'GET') return finish({ protocolVersion: 1, implementationVersion: IMPLEMENTATION_VERSION, capabilities: ['spaces', 'messages', 'entities', 'memories', 'observations', 'natural-recall', 'recall', 'adoptions', 'jobs', 'sharing', 'subjects', 'discoveries', 'subject-revisions','backups','scenes','account-links','person-revisions','relationship-graph','relationship-revisions','relation-backfill','temporal-memory','role-notes','continuity-tasks','space-readiness'] });
+        if (parts[2] === 'version' && method === 'GET') return finish({ protocolVersion: 1, implementationVersion: IMPLEMENTATION_VERSION, capabilities: ['spaces', 'messages', 'entities', 'memories', 'observations', 'natural-recall', 'contextual-recall', 'recall', 'adoptions', 'jobs', 'sharing', 'subjects', 'discoveries', 'subject-revisions','backups','scenes','account-links','person-revisions','relationship-graph','relationship-revisions','relation-backfill','temporal-memory','role-notes','continuity-tasks','experience-memory','space-readiness','recent-memory'] });
         if (parts[2] === 'admin') {
           if (!who.admin) throw new MemoryError('FORBIDDEN', 'Administrator credential required', 403);
           if (parts[3] === 'backups') {
@@ -414,6 +414,7 @@ export function createService({ root, engineFactory = createSpaceEngine, localAd
         }
         if (operation === 'people' && method === 'POST') {
           permit(access,who,sid,body.action==='revision');
+          if (body.allScopes && !who.admin) throw new MemoryError('FORBIDDEN','Only management may aggregate person records from all scopes',403);
           const call=()=>invoke(sid,'person',{...body,admin:who.admin});
           return finish(await (body.action==='revision'?serial(sid,call):call()));
         }
@@ -422,8 +423,8 @@ export function createService({ root, engineFactory = createSpaceEngine, localAd
           updateReaders(access, space, body.projectIds);
           return finish({ spaceId: sid });
         }
-        if (['temporal-memory', 'role-notes', 'continuity-tasks'].includes(operation) && method === 'POST') {
-          const engineOperation = operation === 'temporal-memory' ? 'temporal' : operation === 'role-notes' ? 'roleNotes' : 'tasks';
+        if (['temporal-memory', 'role-notes', 'continuity-tasks', 'experiences'].includes(operation) && method === 'POST') {
+          const engineOperation = operation === 'temporal-memory' ? 'temporal' : operation === 'role-notes' ? 'roleNotes' : operation === 'experiences' ? 'experiences' : 'tasks';
           const write = parts.length === 5;
           if (write || parts.length === 6 && parts[5] === 'query') {
             permit(access, who, sid, write);
@@ -437,7 +438,7 @@ export function createService({ root, engineFactory = createSpaceEngine, localAd
           }
         }
         const writes = ['messages','entities','memories','observations','jobs','adoptions','discoveries'];
-        permit(access, who, sid, writes.includes(operation) || operation === 'subjects' && method !== 'GET');
+        permit(access, who, sid, writes.includes(operation) || operation === 'subjects' && method !== 'GET' || operation === 'entity-names' && body.action !== 'list');
         if (operation === 'discoveries' && parts.length === 5 && method === 'POST') return finish(await serial(sid, () => invoke(sid, 'discover', body)));
         if (operation === 'subjects' && [5,6].includes(parts.length) && method === 'GET') {
           const scope = { kind: url.searchParams.get('scopeKind'), id: url.searchParams.get('scopeId') };
@@ -446,8 +447,36 @@ export function createService({ root, engineFactory = createSpaceEngine, localAd
         if (operation === 'subjects' && parts.length === 7 && parts[6] === 'revisions' && method === 'POST') return finish(await serial(sid, () => invoke(sid, 'subjectRevision', { ...body, subjectId: parts[5] })));
         if (operation === 'messages' && method === 'POST') return finish(await serial(sid, () => engine(sid).call('ingest', body)));
         if (operation === 'entities' && method === 'PUT') return finish(await serial(sid, () => engine(sid).call('entity', { ...body, entityId: decodeURIComponent(parts[5] || '') })));
+        // 曾用名：改绑 / 删除 / 新增 / 列表。`list` 只读，走不排队的 invoke；
+        // 写入必须 serial —— 它要改 entities.json 再 force 重装词表，并发会互相踩。
+        if (operation === 'entity-names' && method === 'POST') return finish(body.action === 'list'
+          ? await invoke(sid, 'entityNames', body)
+          : await serial(sid, () => engine(sid).call('entityNames', body)));
+        // [by:WorkBuddy] 2026-12-02 — 审查台（docs/TODO-human-review-page-20261107.md）。
+        // 词表等同通讯录 ⇒ 一律要管理凭据，不开放给项目凭据。读走 invoke（不排队），
+        // 写走 serial：改待审池/注册表要落三份原子文件，并发会互相踩。
+        if (operation === 'review' && method === 'POST') {
+          if (!who.admin) throw new MemoryError('FORBIDDEN', 'Administrator credential required', 403);
+          const readOnly = ['summary', 'pending', 'entries'].includes(body.action);
+          permit(access, who, sid, !readOnly);
+          const result = await (readOnly
+            ? invoke(sid, 'review', { ...body, admin: true })
+            : serial(sid, () => invoke(sid, 'review', { ...body, admin: true })));
+          // 恢复后待复核的任务只存在于服务自己的 state.json —— worker 看不到，只能在这层补。
+          if (body.action === 'summary') {
+            result.restored = Object.values(state(sid).jobs || {})
+              .filter(job => job.error?.code === 'RESTORED_REVIEW_REQUIRED')
+              .map(job => ({ id: job.id, type: job.type, status: job.status, createdAt: job.createdAt, finishedAt: job.finishedAt, error: job.error }));
+          }
+          return finish(result);
+        }
         if (operation === 'observations' && method === 'POST') return finish(await serial(sid, () => invoke(sid, 'observe', body)));
         if (operation === 'memories' && method === 'POST') return finish(await serial(sid, () => engine(sid).call('remember', body)));
+        if (operation === 'coverage' && method === 'POST') {
+          const result = await invoke(sid,'coverage',body);
+          recheckAccess([sid]);
+          return finish(result);
+        }
         if (operation === 'status' && method === 'GET') {
           const body = await engine(sid).call('status', {});
           return finish(withHistoryJob(body, sid, access, who));
@@ -455,6 +484,18 @@ export function createService({ root, engineFactory = createSpaceEngine, localAd
         if (operation === 'readiness' && method === 'GET' && parts.length === 5) {
           const result = await invoke(sid, 'readiness', {});
           recheckAccess([sid]);
+          return finish(result);
+        }
+        if (operation === 'recent-memory' && parts.length === 6 && parts[5] === 'retired' && method === 'GET') {
+          if (!who.admin) throw new MemoryError('FORBIDDEN','Administrator credential required',403);
+          return finish(await invoke(sid,'recentMemory:retired',{}));
+        }
+        if (operation === 'recent-memory' && method === 'POST') {
+          const action = parts.length === 5 ? 'write' : parts.length === 6 ? parts[5] : '';
+          if (!['write','query','source'].includes(action)) throw new MemoryError('INVALID_OPERATION','Unknown recent memory action',404);
+          permit(access, who, sid, true);
+          const result = await invoke(sid, `recentMemory:${action}`, {...body, project:'space-owner'});
+          recheckAccess([sid], true);
           return finish(result);
         }
         if (operation === 'recall' && method === 'POST') {
@@ -471,22 +512,35 @@ export function createService({ root, engineFactory = createSpaceEngine, localAd
           if (!Array.isArray(body.sharedSpaceIds ?? [])) throw new MemoryError('INVALID_ARGUMENT', 'sharedSpaceIds must be an array');
           const sources = [...new Set([sid, ...(body.sharedSpaceIds || [])])];
           for (const source of sources) permit(access, who, source);
-          const results = await Promise.all(sources.map(async source => ({ source, result: await invoke(source, 'recall', { ...body, sharedSpaceIds: [] }) })));
+          const results = await Promise.all(sources.map(async source => ({ source, result: await invoke(source, 'recall', {
+            ...body, ...(body.preview===true ? {suppressReminder:true}:{}), project: source === sid && (who.admin || who.projectId === access.spaces[sid].owner) ? 'space-owner' : null, sharedSpaceIds: []
+          }) })));
           // Permissions may have been revoked while an embedding call was in flight.
           recheckAccess(sources);
           let items = results.flatMap(({source, result}) => (result.items || []).map(item => ({ ...item, id: `${source}:${item.id}`, localId: item.id, spaceId: source })));
-          if (body.purpose === 'automatic' && body.natural === true) {
+          // [by:WorkBuddy] 2026-12-02 — 自动注入**默认**就是自然召回。
+          // 判据从 `natural===true` 改成 `natural!==false`：唯一的生产调用方（QQ Agent 的
+          // memory-vec 插件）从来没传过 `natural`，于是自动注入一直落在 else 分支 ——
+          // 只把 semantic/profile 各留一条，其余层（事件、近期原话）一条不截。
+          // 实测「你对示例小白兔有什么印象」注入 25 条 / 4722 字符，其中 19 条无关、
+          // 17 条含〔X####〕。显式传 `natural:false` 才回到旧行为（调试/对比用）。
+          const naturalAutomatic = body.purpose === 'automatic' && body.natural !== false;
+          if (naturalAutomatic) {
             const limit=naturalRecallLimit(body);
-            const priority = { observation: 2, subject: 1, semantic: 0, profile: 0, evidence: 0 };
-            items=items.filter(item=>Object.hasOwn(priority,item.layer))
-              .sort((a,b)=>priority[b.layer]-priority[a.layer] || (Number(b.score)||0)-(Number(a.score)||0)).slice(0,limit);
+            // [by:WorkBuddy] 2026-12-01 — 这里不再按 layer 权重重排。worker 知道「问句有没有
+            // 点名、点的是谁」，它排出来的顺序才是对的；在这一层按固定权重再排一遍，
+            // 会把「问某人却只给近期事件」的老毛病原样搬回来（原 priority 里 recent 恒高于
+            // semantic）。只保证提醒置顶，其余保持 worker 的顺序。
+            const layers=new Set(['observation','recent','subject','semantic','profile']);
+            const kept=items.filter(item=>layers.has(item.layer));
+            items=[...kept.filter(item=>item.layer==='observation'),...kept.filter(item=>item.layer!=='observation')].slice(0,limit);
           } else if(body.purpose==='automatic') {
             const leads=new Set(items.filter(i=>['semantic','profile'].includes(i.layer))
               .sort((a,b)=>(Number(b.score)||0)-(Number(a.score)||0)).slice(0,2).map(i=>i.id));
             items=items.filter(i=>!['semantic','profile'].includes(i.layer)||leads.has(i.id));
           }
           if (body.agentView === true) {
-            const limit = body.purpose === 'automatic' ? body.natural===true?naturalRecallLimit(body):1 : Math.min(8, Math.max(1, Number(body.limit) || 3));
+            const limit = body.purpose === 'automatic' ? naturalAutomatic?naturalRecallLimit(body):1 : Math.min(8, Math.max(1, Number(body.limit) || 3));
             const seen = new Set();
             items = items.filter(item => {
               if (seen.has(item.text)) return false;
@@ -494,16 +548,21 @@ export function createService({ root, engineFactory = createSpaceEngine, localAd
               return true;
             }).slice(0, limit);
           }
-          const receiptId = randomUUID();
-          await serial(sid, async () => {
+          // The contextual host never treats display as adoption. Only reminders need a durable receipt.
+          const deliveryNeeded = !body.displayOnly || items.some(item=>item.layer==='observation');
+          const receiptId = body.preview === true || !deliveryNeeded ? null : randomUUID();
+          if (receiptId) await serial(sid, async () => {
             const current = state(sid);
             current.receipts = Object.fromEntries(Object.entries(current.receipts).filter(([,r]) => r.expiresAt > Date.now()));
-            current.receipts[receiptId] = { projectId: who.projectId, expiresAt: Date.now() + 60000, items, sources: results.map(({source,result}) => ({ spaceId: source, receiptId: result.receiptId })), adopted: [] };
+            current.receipts[receiptId] = { projectId: who.projectId, expiresAt: Date.now() + (items.some(item=>item.layer==='recent')?900000:60000), items, sources: results.map(({source,result}) => ({ spaceId: source, receiptId: result.receiptId })), adopted: [] };
             saveJson(stateFile(sid), current);
           });
           recheckAccess(sources);
           const block=body.agentView===true ? items.map(i=>i.text).join('\n') : body.purpose==='automatic'?(items.length?'<!--mv-inject-->\n'+items.map(i=>`[${i.spaceId}]【${i.layer}】${i.text}`).join('\n'):''):results.map(({source,result}) => result.block ? `[${source}]\n${result.block}` : '').filter(Boolean).join('\n\n');
-          return finish({ items, block, receiptId, actualMode: Object.fromEntries(results.map(({source,result}) => [source,result.actualMode])), degraded:Object.fromEntries(results.filter(({result})=>result.degraded).map(({source,result})=>[source,result.degraded])), sources });
+          // [by:WorkBuddy] 2026-12-02 — `debug:true` 时把 worker 的判据透传出来（谁被当成焦点、
+          // 检索用的是哪句、候选取了哪几条）。排障时"为什么没注入"只能靠猜，就是因为这里把字段丢了。
+          return finish({ items, block, receiptId, actualMode: Object.fromEntries(results.map(({source,result}) => [source,result.actualMode])), degraded:Object.fromEntries(results.filter(({result})=>result.degraded).map(({source,result})=>[source,result.degraded])), sources,
+            ...(body.debug===true&&results[0]?.result?.debug?{debug:results[0].result.debug}:{}) });
         }
         if (operation === 'adoptions' && method === 'POST') return finish(await serial(sid, async () => {
           const current = state(sid), receipt = current.receipts[body.receiptId];
@@ -522,11 +581,14 @@ export function createService({ root, engineFactory = createSpaceEngine, localAd
         }));
         if (operation === 'jobs' && method === 'POST') {
           if (!['consolidate','index','history-lexical'].includes(body.type)) throw new MemoryError('INVALID_JOB', 'type must be consolidate, index or history-lexical');
+          if (body.repair !== undefined && (body.type!=='consolidate' || !body.scope?.id || !Number.isSafeInteger(body.repair?.from) ||
+            !Number.isSafeInteger(body.repair?.to) || body.repair.from>=body.repair.to || body.repair.to-body.repair.from>604800000))
+            throw new MemoryError('INVALID_JOB','Select a conversation and up to seven days to repair');
           if (body.reembedEvents !== undefined && (body.type !== 'index' || typeof body.reembedEvents !== 'boolean')) throw new MemoryError('INVALID_JOB','reembedEvents is a boolean index option');
           const result = await serial(sid, async () => {
             const current = state(sid);
             if (body.operationId) { const old = Object.values(current.jobs).find(j => j.operationId === body.operationId); if (old) { if (old.fingerprint !== digest(body)) throw new MemoryError('OPERATION_CONFLICT', 'Job operation conflict', 409); return old; } }
-            const job = { id: randomUUID(), type: body.type, options: body.reembedEvents === true ? {reembedEvents:true} : {}, operationId: body.operationId, fingerprint: digest(body), status: 'queued', createdAt: new Date().toISOString() };
+            const job = { id: randomUUID(), type: body.type, options: body.repair ? {scope:body.scope,repair:body.repair} : body.reembedEvents === true ? {reembedEvents:true} : {}, operationId: body.operationId, fingerprint: digest(body), status: 'queued', createdAt: new Date().toISOString() };
             current.jobs[job.id] = job; saveJson(stateFile(sid), current); return job;
           });
           setImmediate(() => void runJob(sid, result.id)); return finish({ job: result, jobId: result.id });
@@ -535,6 +597,28 @@ export function createService({ root, engineFactory = createSpaceEngine, localAd
         throw new MemoryError('NOT_FOUND', 'Unknown route', 404);
       } catch (error) { return { status: error.status || 500, body: { ok: false, code: error.code || 'INTERNAL_ERROR', error: error.status ? error.message : 'Internal service error' } }; }
       finally { active--; }
+    },
+    /**
+     * [by:WorkBuddy] 2026-12-02 — 启动预热：把「第一次有人问才去读 782MB 建词表」挪到开机后。
+     * 实测冷启动首次 recall 55.7 秒，而注入方只等 2600ms ⇒ 进程刚起的第一轮注入必然是空的。
+     * 这里**串行**跑（一个空间一个空间来）：并发会把磁盘和 CPU 抢成两倍时长，
+     * 而这件事本来就不赶时间。失败一律吞掉 —— 预热失败不能拦住服务启动。
+     */
+    async prewarm({ delayMs = 0 } = {}) {
+      if (delayMs > 0) await new Promise(resolve => setTimeout(resolve, delayMs));
+      const spaces = Object.keys(read(accessFile).spaces || {});
+      const report = [];
+      for (const sid of spaces) {
+        if (closed) break;
+        const started = Date.now();
+        try {
+          const result = await engine(sid).call('prewarm', {});
+          report.push({ spaceId: sid, ok: true, ms: result?.ms ?? Date.now() - started });
+        } catch (error) {
+          report.push({ spaceId: sid, ok: false, ms: Date.now() - started, error: String(error?.message || error) });
+        }
+      }
+      return { ok: true, spaces: report };
     },
     close() {
       return closePromise ??= (async () => {

@@ -33,9 +33,9 @@ export function createStandaloneServer(options) {
         return send(200, { status: 'ok', service: 'vec-memory', protocolVersion: 1 });
       }
       // Static pages live on a fixed allowlist so no arbitrary file is reachable.
-      const ASSETS=['continuity-page.js','galaxy-page.mjs','galaxy-renderer.mjs','galaxy-layout.mjs','galaxy.css','vendor/three/three.module.js','vendor/three/three.core.js','vendor/three/OrbitControls.js'];
+      const ASSETS=['recall-review.js','person-names.js','review.js','continuity-page.js','galaxy-page.mjs','galaxy-renderer.mjs','galaxy-layout.mjs','galaxy.css','vendor/three/three.module.js','vendor/three/three.core.js','vendor/three/OrbitControls.js'];
       const asset=ASSETS.find(a=>url.pathname==='/'+a);
-      const pages = new Map([['/', 'standalone.html'], ['/standalone.html', 'standalone.html'], ['/standalone-raw.html', 'standalone-raw.html']]);
+      const pages = new Map([['/', 'standalone.html'], ['/standalone.html', 'standalone.html'], ['/standalone-raw.html', 'standalone-raw.html'], ['/person.html', 'standalone-person.html'], ['/review.html', 'standalone-review.html']]);
       const file = asset || pages.get(url.pathname);
       if (file && req.method === 'GET') {
         const diskPath = fileURLToPath(new URL('../../web/' + file, import.meta.url));

@@ -52,5 +52,5 @@ test('natural reminders revise only the speaker task and suppress cancelled sour
   await ingest('小乙喜欢种兰花');
   await ingest('继续聊种兰花',{timestamp:now-1});
   const attributed=await engine.call('recall',{scope,purpose:'automatic',natural:true,agentView:true,query:'种兰花',evaluationNow:now});
-  assert(attributed.items.some(item=>item.text.includes('小甲原话：')&&item.text.includes('小乙喜欢种兰花')),JSON.stringify(attributed.items));
+  assert(!attributed.items.some(item=>item.layer==='evidence'),JSON.stringify(attributed.items));
 });

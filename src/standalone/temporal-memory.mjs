@@ -36,6 +36,12 @@ export function openTemporalMemory(file, lookupMessage) {
         throw new MemoryError('INVALID_ARGUMENT', 'effectiveAt must be epoch milliseconds');
       }
       record.effectiveAt = request.effectiveAt ?? null;
+      if (request.exception === true) record.exception = true;
+      if (request.expiresAt != null) {
+        if (!Number.isSafeInteger(request.expiresAt) || request.expiresAt <= (record.effectiveAt ?? record.statedAt))
+          throw new MemoryError('INVALID_ARGUMENT','Expected expiry after the state starts');
+        record.expiresAt = request.expiresAt;
+      }
     } else {
       record.targetId = requireText(request.targetId, 'targetId', 200);
       const original = journal.operations.get(record.targetId)?.data;
@@ -47,26 +53,51 @@ export function openTemporalMemory(file, lookupMessage) {
     return journal.replay(id, record) ?? journal.append(id, record, record, { ok: true, id });
   }
 
-  function query(request) {
+  function query(request, unresolved) {
     journal.assertReadable();
+    if (request.allAttributes===true) {
+      const actorId=requireText(request.actorId,'actorId',200);
+      const chatKey=canonicalChatKey(request.scope);
+      const rows=journal.rows.filter(({data})=>data.actorId===actorId && data.chatKey===chatKey);
+      const groups=Map.groupBy(rows,({data})=>data.attribute);
+      const items=[];
+      for (const [attribute,group] of groups) {
+        for (const item of select(group.map(r=>r.data),request.view,unresolved)) items.push({...item,attribute});
+      }
+      return {ok:true,items:items.sort((a,b)=>b.statedAt-a.statedAt)};
+    }
     const target = key(request);
-    const view = request.view ?? 'current';
+    return {ok:true,items:select(journal.rows.map(row=>row.data).filter(row=>matches(row,target)),request.view)};
+  }
+
+  function select(records,view='current',unresolved) {
     if (!['current', 'history'].includes(view)) throw new MemoryError('INVALID_ARGUMENT', 'Expected current or history');
-    const records = journal.rows.map(row => row.data).filter(record => matches(record, target));
     const retracted = new Set(records.filter(record => record.action === 'retract').map(record => record.targetId));
     const assertions = records.filter(record => record.action === 'assert').reverse()
       .sort((a, b) => (b.effectiveAt ?? b.statedAt) - (a.effectiveAt ?? a.statedAt) || b.statedAt - a.statedAt);
-    const current = assertions.find(record => (record.effectiveAt ?? record.statedAt) <= Date.now());
+    const now = Date.now();
+    const current = assertions.find(record => !record.exception && (record.effectiveAt ?? record.statedAt) <= now &&
+      (!record.expiresAt || record.expiresAt > now));
     const selected = view === 'current' ? [current].filter(Boolean) : assertions;
-    return { ok: true, items: selected.filter(record =>
+    const available = selected.filter(record =>
       !retracted.has(record.id) && lookupMessage(record.sourceRef.id)
-    ).map(record => ({
+    );
+    if (view === 'current' && current && !available.length) unresolved?.add(current.attribute);
+    return available.map(record => ({
       id: record.id, value: record.value, statedAt: record.statedAt, effectiveAt: record.effectiveAt,
       sourceRefs: [record.sourceRef],
-    })) };
+      ...(record.exception ? {exception:true} : {}),
+      ...(record.expiresAt ? {expiresAt:record.expiresAt} : {}),
+    }));
   }
 
-  return { write, query, audit: () => journal.assertReadable() };
+  function forConversation(request) {
+    const unresolved = new Set();
+    const {items} = query({...request,allAttributes:true},unresolved);
+    return {items,unresolved};
+  }
+
+  return { write, query: request => query(request), forConversation, audit: () => journal.assertReadable() };
 }
 
 function matches(record, target) {

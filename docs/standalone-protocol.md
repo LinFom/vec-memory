@@ -11,7 +11,7 @@ npm run serve:standalone -- --root E:\vec-standalone-data
 
 保存初始化仅输出一次的 `adminToken`。浏览器打开 `/standalone.html`。`GET /health` 无需凭据，仅返回进程存活 `{status:"ok",service:"vec-memory",protocolVersion:1}`；它不证明模型配置或后台任务成功。
 
-声明 `space-readiness` 的服务提供 `GET /api/v1/spaces/{spaceId}/readiness`。空间读权限通过后，服务唤起或复用该空间的工作线程，检查角色记录与待办日志。响应为 `{ok:true,ready:true,messageJournal:"cold"|"ready"}`。`cold` 表示消息日志尚未加载及验证。线程不可用、存储错误或维护中返回 `503`，并提供稳定错误码。该接口不验证模型配置或后台任务。
+声明 `space-readiness` 的服务提供 `GET /api/v1/spaces/{spaceId}/readiness`。空间读权限通过后，服务唤起或复用该空间的工作线程，检查角色记录与待办日志。响应为 `{ok:true,ready:true,messageJournal:"cold"|"ready"}`。`cold` 表示消息日志尚未加载及验证。线程不可用、存储错误或维护中返回 `503`，并提供稳定错误码。该接口不验证模型配置或后台任务。`GET /status` 在消息日志尚未加载、词法索引也无法提供计数时返回 `messages:null`。
 
 `/api/v1` 路由按凭据判定权限。0.32.2 起，本机回环地址上未携带凭据的请求按管理员处理（发行版默认免凭据）；携带了无效凭据仍返回 401，非回环来源一律要求 `Authorization: Bearer <token>`，用 `--require-auth` 启动可恢复强制鉴权。管理接口仅接受管理员凭据；项目凭据由管理员创建，默认只读写所属空间。部署远程服务时通过 HTTPS 反向代理传输凭据，不向接入项目分发管理员 token。
 
@@ -47,7 +47,9 @@ npm run serve:standalone -- --root E:\vec-standalone-data
 
 响应为 `{ok,accepted,duplicates,rejected,results}`。每条结果含 `messageId` 与 `status:accepted|duplicate|conflict|invalid`，失败附 code/error。批量中某条失败不会撤销其他已接收消息，HTTP 200 不代表所有条目成功。同一消息 ID 同内容重复提交计 duplicate；不同内容计 conflict，不重复增加证据。接收成功仅表示原料持久化，尚未整理。
 
-`PUT /entities/{entityId}` 登记 `{kind?,displayName?,surfaces?,aliases?}`。kind 可为 person/group/self/other，默认 person；别名与表面名称为字符串数组。响应 `{ok,entityId,label?}`。同名实体不会跨空间自动合并。
+`PUT /entities/{entityId}` 登记 `{kind?,displayName?,surfaces?,aliases?}`。kind 可为 person/group/self/other，默认 person；别名与表面名称为字符串数组。响应 `{ok,entityId,label?}`。同名实体不会跨空间自动合并。该接口只做并集，**无法摘除**已有表面名。
+
+`POST /entity-names` 管理某人的曾用名：`action` 为 `list`、`rebind`、`remove`、`add`。`list` 只读，返回 `{ok,entities,disputes}`，`entities` 含编号、显示名、槽数与全部表面名，`disputes` 是当前被多个实体同时声称的名字。写操作传 `{action,entityId,surfaces[]}`，可带 `dryRun:true` 只算不写。`rebind` 让这些名字只归 `entityId`，`remove` 从所有实体身上摘掉，`add` 追加（与他人重名即变成争抢）。三种写操作都会同步修正 `normalizer/registry.json`：删除的名字清掉历史条目，改绑的条目改指新主人。**这一步不能省** —— 归一化的回落链是「歧义 → 表面名索引 → 注册表」，名字没人认领时会掉进注册表里的旧编号，而编号会被后续重建复用，等于把这个人说的话记到第三人头上。响应 `{ok,dryRun,action,entityId,label,displayName,surfaces,changes}`，每个 `changes` 项含 `surface`、改前与改后的声称者，以及 `resolve`（改后归一化落到哪个编号、那个编号现在归谁、有无风险）。
 
 `POST /memories` 提交 `{operationId?,actorId,text,scope,kind?,source?,evidenceIds?,attr?,itemKey?,aspect?}`。actorId 必须已登记；kind 默认 preference，支持现有事实分类但拒绝 pattern；trait 必须带 attr 或 itemKey。source 为 manual/assistant/evidence，默认 assistant：manual 是人工声明，可不附聊天证据；其他来源必须引用已接收、同场合的 evidenceIds。建议始终提供稳定 operationId；同 ID 不同请求冲突。结果包含 `{ok,saved,action?,rev,kind,itemKey?,speaker?,replayed?}`。
 
@@ -121,7 +123,16 @@ npm run serve:standalone -- --root E:\vec-standalone-data
 查询先按 `asOf` 和 `effectiveAt` 选定每个键的修订，再筛选时间、状态和实体。区间为左闭右开，查到期事项默认只取 `planned`，可显式查询其他状态。支持 `list`、`count`、`sum`，和按发生、到期或生效时间排序。聚合覆盖所有匹配观察，不受列表分页影响。证据缺失时聚合值为 `null`，求和遇到缺金额或单位不一致时同样返回 `null`。求和结果为十进制字符串。结果中的 `coverage: "recorded-observations"` 表示覆盖已录入的观察。
 
 
-观察正文 v2 支持可选的 `payload.reminder: {enabled,label}`。原有 v1 记录按原正文读取。启用提醒的标签须出现于已引用的用户原话。宿主自动注入传 `purpose: "automatic", natural: true`，默认交付一个已启用的临近到期事项或当前话题相关的印象、约定、历史用户原话；`naturalLimit`（或 `limit`）可在 1–3 条间选择，所有共享空间合计限额。没有适用时返回空块。历史原话至少早于当前时刻及最近用户消息五分钟，保留发言人和来源；角色主观记录不会进入此通道。`agentView:true` 将本机占位符转为显示名并缩短正文。宿主确认采用后，服务按会话、事项键与修订持久记录提醒交付。已交付的修订在重启后仍然抑制，其他事项可以继续出现。
+观察正文 v2 支持可选的 `payload.reminder: {enabled,label}`。原有 v1 记录沿用原正文。宿主自动注入传 `purpose: "automatic", natural: true`。到期事项优先；近期记忆按标题、详情和标签的关键词相关性召回，兼容有关键词命中的印象和事物记录。历史原话作为来源证据，不参与自动候选检索。没有适用记忆时返回空块。共享空间合计限额仍为 1–3 条，默认一条。调用方在确认实际采用后提交回执。服务按会话、事项键与修订记录提醒交付。
+
+V1 能力 `recent-memory` 提供以下入口，均为 `POST /api/v1/spaces/{spaceId}/recent-memory` 下的路径。调用方需为空间所有者或管理员。
+
+- 基路径写入 `{operationId,scope,title,detail,tags?,evidenceIds}`。要求 1–4 条同会话用户消息作为证据，同一操作编号可重试。短摘录由服务从证据生成。
+- `/query` 接受 `{scope,query,mode?,limit?}`，模式为 `keyword`（默认）或 `semantic`。主动记录落盘后立即可按关键词检索，后台建立长期向量。已升长期的窗口事件也可通过语义模式检索。
+- `/source` 接受 `{scope,id,sourceIndex?}`，按已经过授权的记忆来源读取有上限的前后文。原文缺失时仍提供已保存的摘录；有对应记录时，主动回看可强化记忆。
+- 默认只允许同会话调用。空间的 `recentMemoryShares` 可显式配置 `[{ "source":"group:来源", "target":"private:目标" }]`。召回和来源读取共用授权规则。跨会话传播方向由该配对决定。
+- 管理员可通过 `GET /recent-memory/retired` 查看最近回收的事件，概览的 `/status` 提供主动记录与已建索引数量。`recentMemoryDays` 配置主动记录在尚未被采用时退出近期召回的基准天数，默认 30 天。
+
 
 明确写成「提醒我：带时区的 ISO 时间，事项」以及「明天去还书」「下周三下午三点半去复查」等可确定的原话可形成有来源的观察。空间设置 `reminderTimeZone` 使用 IANA 时区（默认 `UTC`）；相对日期锚定消息时间。仅有日期时保存 `duePrecision:"day"`，当天可提醒，不虚构具体钟点。仅有“明天晚上”、疑问、假设、引语或第三人陈述不自动抽取。改期、完成和取消须唯一匹配同一发言人在同一会话的开放事项，或明确回复其来源；歧义时不自动修改。`reminderCapture` 报告成功、重放和拒绝次数。
 
@@ -165,3 +176,9 @@ Set the space setting `sceneCultureEnabled` to true to extract channel culture d
 ### Explicit event-vector repair
 
 An index job may pass `reembedEvents:true`. Only blocked event vectors are re-embedded, from their original event records and through the normal outbound checks. Missing records or a failed request prevent publication. Completed staging rows are reused on retry. Without this option, existing incompatible/unknown carry protection remains in force.
+
+### 角色做事经验
+
+能力名为 `experience-memory`。在空间内 POST 到 `experiences` 写入，POST 到 `experiences/query` 查阅。请求带角色稳定编号 roleId 和来源 scope；写入需要空间写权限、operationId；修改带 id、expectedRevision。记录保留方法摘要、适用条件、任务关键词、结果和证据引用。新空间按需建立日志，旧空间直接兼容。独立服务按现有日志备份和恢复机制保存版本。
+
+taught 表示别人教过，tested 表示有一份已观察的试验及结果，verified 需两个不同执行编号、不同样本及结果。项目写入者为外部试验记录提供证明；QQ 适配器只签认当前会话中已完成验收的工单。message 引用由服务校验已接收的同场合用户原话。corrected 表示等待重验，withdrawn 表示撤回。普通查询默认限同角色同场合，portable 只对 verified 生效，跨场合只返回摘要、条件、编号和版本。自动查询在所有关键词均命中、且唯一匹配时返回一条。QQ 适配器的经验角色编号与自动取用开关分别配置，自动取用默认关闭。

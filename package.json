@@ -1,6 +1,6 @@
 {
   "name": "vec-memory",
-  "version": "0.34.0",
+  "version": "0.35.0",
   "private": true,
   "type": "module",
   "description": "Local vector knowledge base. Own storage + own HTTP surface; QQ-Agent and other projects attach through PROTOCOL.md.",
@@ -17,7 +17,7 @@
     "init:standalone": "node tools/standalone-server.mjs init",
     "start": "node tools/standalone-server.mjs serve",
     "init": "node tools/standalone-server.mjs init",
-    "test:adapter": "node --test adapters/moon/index.test.mjs adapters/qq-agent/protocol-v1.test.mjs"
+    "test:adapter": "node --test adapters/moon/index.test.mjs \"adapters/linfun/*.test.mjs\" adapters/qq-agent/protocol-v1.test.mjs"
   },
   "dependencies": {
     "sqlite-vec": "^0.1.9",

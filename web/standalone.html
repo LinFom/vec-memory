@@ -236,7 +236,9 @@ pre{margin:8px 0 0;padding:10px;background:var(--card-2);border:1px solid var(--
       </div>
     </form>
     <p class="sub" style="margin-top:16px;font-size:12px;border-top:1px dashed var(--line-2);padding-top:12px">
-      需要原始排障表单时用 <a href="/standalone-raw.html" target="_blank" rel="noopener">原始页</a>（同样的凭据，逐字段 JSON 操作）。
+      改曾用名 / 处理重名去 <a href="/person.html" target="_blank" rel="noopener">人物卡</a>（同样的凭据）；
+      一条条处理「等人拍板」的词与未核验条目去 <a href="/review.html" target="_blank" rel="noopener">审查台</a>；
+      需要原始排障表单时用 <a href="/standalone-raw.html" target="_blank" rel="noopener">原始页</a>（逐字段 JSON 操作）。
     </p>
   </div>
 </div>
@@ -274,7 +276,7 @@ const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>Array.from(r.query
 const esc=v=>String(v==null?"":v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function freshHistoryState(){return {job:null,submitOperationId:null,submitting:false,readError:"",pollError:"",pollTimer:null,polling:false,controller:new AbortController()};}
 const S={
-  token:"", spaces:null, space:"", ws:null, status:null, ver:null,
+  token:"", spaces:null, space:"", ws:null, workspaceAt:0, status:null, ver:null,
   page:"overview", scope:{kind:"group",id:""},spaceEpoch:0,spaceController:new AbortController(),workspaceRequest:null,statusRequest:null,jobsRequest:null,
   person:null, personCtx:"", personSel:null, entry:null, entryPreview:null,
   scene:"", sceneFilter:"", sceneStatus:"", sceneLimit:50, subject:null, subjectSel:null, subjectSearch:null, recall:null, jobs:null,
@@ -536,14 +538,16 @@ function buildNav(){
 function spaceReadOptions(){
   return {signal:AbortSignal.any([S.spaceController.signal,AbortSignal.timeout(30000)]),quiet:true};
 }
-function readWorkspace({refresh=false}={}){
+const PEOPLE_DIRECTORY_TTL_MS=30_000;
+function readWorkspace({refresh=false,maxAgeMs=Infinity}={}){
   if(!S.space)return Promise.resolve(null);
   if(S.workspaceRequest)return S.workspaceRequest;
-  if(S.ws&&!refresh)return Promise.resolve(S.ws);
+  if(S.ws&&!refresh&&Date.now()-S.workspaceAt<maxAgeMs)return Promise.resolve(S.ws);
   const epoch=S.spaceEpoch;
   const promise=api("spaces/"+sid()+"/workspace","POST",{action:"state"},spaceReadOptions()).then(state=>{
     if(epoch!==S.spaceEpoch)return null;
     S.ws=state;
+    S.workspaceAt=Date.now();
     if(!Object.hasOwn(state.scenes||{},S.scene)){
       selectScene(Object.values(state.scenes||{})[0]?.sceneId||"");
     }
@@ -650,9 +654,15 @@ function render(){
     if(!S.status&&!S.degraded)void loadOverviewStatus();
     void loadOverviewExtra();
   }
-  if(S.page==="people"&&S.space&&!S.ws)void loadPeopleDirectory($("#actor"));
+  if(S.page==="people"&&S.space&&(!S.ws||Date.now()-S.workspaceAt>=PEOPLE_DIRECTORY_TTL_MS))void loadPeopleDirectory($("#actor"));
   if(S.page==="backup"&&S.space&&!S.status)void readHistoryStatus({quiet:true});
   if(S.page==="star")renderStar();
+  if(S.page==="recall" && S.space){
+    const target=$("#recall-review"),space=S.space;
+    import('/recall-review.js').then(({mountRecallReview})=>{
+      if(target.isConnected && space===S.space)mountRecallReview(target,{space,api,esc});
+    }).catch(e=>{if(target.isConnected)target.textContent="回忆诊断加载失败："+e.message;});
+  }
   if(S.page==="continuity"){
     const target=$("#continuity-page"),space=S.space;
     import('/continuity-page.js').then(({mountContinuity})=>{
@@ -673,11 +683,11 @@ async function loadScenePage(slot){
     if(error.code==="MAINTENANCE")void resumeJobIfAny();
   }
 }
-async function loadPeopleDirectory(actor){
+async function loadPeopleDirectory(actor,refresh=false){
   if(!actor)return;
   const status=$("#accounts-status");
   try{
-    await readWorkspace();
+    await readWorkspace({refresh,maxAgeMs:PEOPLE_DIRECTORY_TTL_MS});
     if(!actor.isConnected)return;
     $("#accounts").innerHTML=accountOptions(actor.value);
     const scopes=$("#scopes");
@@ -686,7 +696,7 @@ async function loadPeopleDirectory(actor){
     if(shortcuts)shortcuts.innerHTML=accountShortcuts();
     status.textContent="";
   }catch(error){
-    if(actor.isConnected)status.innerHTML=`<span>昵称列表读取失败。可以直接输入账号。</span> <button class="btn sm" data-act="people-retry">重试</button>`;
+    if(actor.isConnected)status.innerHTML=`<span>${S.ws?"昵称列表更新失败，仍显示上次读取的结果。":"昵称列表读取失败。可以直接输入账号。"}</span> <button class="btn sm" data-act="people-retry">重试</button>`;
   }
 }
 function head(title,desc,right=""){
@@ -811,6 +821,10 @@ function viewOverview(){
     ${stat(S.ws?entries:"—","场景条目")}
   </div>
   ${cached?`<p class="field-note">上次统计 · ${esc(new Date(cached.at).toLocaleString())}</p>`:""}
+  ${st.recentMemory?`<div class="card"><h2>近期记忆</h2>
+    <p>主动记录 ${esc(st.recentMemory.total)} 条，已建长期索引 ${esc(st.recentMemory.indexed)} 条，待索引 ${esc(st.recentMemory.pending)} 条。</p>
+    <button class="btn" data-act="recent-retired">查看已回收事件</button><div id="recent-retired" role="status"></div>
+  </div>`:""}
   <div class="split">
     <div class="card">
       <h2>服务与模型<span class="hint">${esc(S.space||"未选空间")}</span></h2>
@@ -900,7 +914,7 @@ function viewPeople(){
       <div class="field"><label for="sid2">场合 ID</label>
         <input class="inp" id="sid2" list="scopes" placeholder="群号 / 频道 / 房间" value="${esc(scope.id)}">
         <datalist id="scopes">${personScopeOptions()}</datalist></div>
-      <label class="hp" style="padding-bottom:9px"><input type="checkbox" id="allsc" ${S.personSel?.allScopes?"checked":""}> 汇总本空间各场合</label>
+      <label class="hp" style="padding-bottom:9px"><input type="checkbox" id="allsc" ${(S.personSel?.allScopes??!scope.id)?"checked":""}> 汇总本空间各场合</label>
       <div class="acts"><button class="btn primary" data-act="person-load">读取</button></div>
     </div>
     <p id="accounts-status" class="field-note" role="status">${!S.ws&&S.space?"正在加载昵称列表。可以先输入账号。":""}</p>
@@ -1111,7 +1125,7 @@ function viewRecall(){
     </div>
     <div id="recall-scopes-status" class="field-note" role="status"></div>
     <div id="recall-status" class="field-note" role="status"></div>
-  </form><div id="recall-results">${recallResults()}</div>`;
+  </form><div id="recall-review"></div><div id="recall-results">${recallResults()}</div>`;
 }
 function recallResults(){
   const r=S.recall;
@@ -1533,6 +1547,19 @@ $("#main").addEventListener("click",async e=>{
         if(epoch===S.spaceEpoch&&S.page==="overview")render();
       }finally{el.disabled=false;}
     }
+    else if(act==="recent-retired"){
+      const target=$("#recent-retired");
+      if(!target)return;
+      el.disabled=true;
+      target.textContent="正在读取已回收事件…";
+      try{
+        const data=await api("spaces/"+sid()+"/recent-memory/retired","GET",undefined,spaceReadOptions());
+        if(isCurrent()&&target.isConnected)target.innerHTML=(data.items||[]).map(item=>
+          `<div class="card"><h3>${esc(item.title||"事件")}</h3><p>${esc(item.text||"")}</p><small>${esc(item.chatKey)} · ${esc(new Date(item.retiredAt).toLocaleString())} 回收</small></div>`
+        ).join("")||"暂无已回收事件。";
+      }catch(error){if(isCurrent()&&target.isConnected)target.textContent=error.message;}
+      finally{el.disabled=false;}
+    }
     else if(act==="workspace-retry"){render();}
     else if(act==="load-scope-list"){
       const status=el.nextElementSibling;
@@ -1567,7 +1594,7 @@ $("#main").addEventListener("click",async e=>{
     }
     else if(act==="people-retry"){
       el.disabled=true;
-      await loadPeopleDirectory($("#actor"));
+      await loadPeopleDirectory($("#actor"),true);
     }
     else if(act==="open-history"){
       S.scrollHistory=true;
@@ -1592,7 +1619,7 @@ $("#main").addEventListener("click",async e=>{
       const name=input.value.trim();
       if(!name){input.focus();throw new Error("请输入昵称或账号");}
       if(!S.ws&&!/^(?:qq:)?\d+$/i.test(name)){
-        try{await readWorkspace();}catch{}
+        try{await readWorkspace({maxAgeMs:PEOPLE_DIRECTORY_TTL_MS});}catch{}
         if(!isCurrent())return;
       }
       const accounts=S.ws?.accounts||[];
@@ -1600,7 +1627,8 @@ $("#main").addEventListener("click",async e=>{
       if(!accounts.some(a=>a.id===name)&&matches.length>1)throw new Error("有多个相同昵称，请从输入框建议中选择账号");
       const actorId=accounts.find(a=>a.id===name)?.id||matches[0]?.id||name;
       const scope={kind:$("#skind").value,id:$("#sid2").value.trim()}, allScopes=$("#allsc").checked;
-      const person=await api("spaces/"+sid()+"/people","POST",{actorId,scope,allScopes});
+      if(!allScopes&&!scope.id){$("#sid2").focus();throw new Error("请填写场合 ID，或勾选汇总本空间各场合");}
+      const person=await api("spaces/"+sid()+"/people","POST",allScopes?{actorId,allScopes}:{actorId,scope});
       if(!isCurrent())return;
       S.scope=scope; S.personSel={actorId,scope,allScopes,item:null};
       S.person=person; S.personPreview=null;
@@ -1879,6 +1907,7 @@ $("#main").addEventListener("submit",async e=>{
   }finally{button.disabled=false;}
 });
 $("#main").addEventListener("change",e=>{
+  if(e.target.id==="sid2"&&e.target.value.trim())$("#allsc").checked=false;
   if(e.target.id==="rk"){const known=$("#recall-saved");if(known)known.value="";}
   if(e.target.closest(".page")?.getAttribute("aria-busy")==="true"){
     if(e.target.id==="pitem")e.target.value=S.personSel?.item?[S.personSel.item.key,S.personSel.item.itemKey].join("||"):"";

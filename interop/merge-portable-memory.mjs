@@ -6,6 +6,7 @@ import { createSpaceEngine } from '../src/standalone/engine.mjs';
 import { recoverSpaceImport, saveJson, initialize } from '../src/standalone/service.mjs';
 import { readPortableBundle, spacePortableRecords, supportsMessage, supportsObservation } from './preview-memory-data.mjs';
 import { supportsContinuity, importContinuityRecords } from './continuity-records.mjs';
+import { supportsRecentMemory, importRecentMemory, recentMemoryKind } from './recent-memory-records.mjs';
 
 async function locate(root, spaceId) {
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(spaceId ?? '')) throw Error('Invalid space ID');
@@ -47,7 +48,7 @@ async function readPlan(root, spaceId, source) {
   const before = await versionOf(target.space, target.access);
   const incoming = await readPortableBundle(source);
   if (incoming.unsupportedCapabilities.length || incoming.assetCount) throw Error('Bundle requires unsupported capabilities or assets');
-  const namespaces = new Set(incoming.records.filter(row => supportsMessage(row) || supportsObservation(row) || supportsContinuity(row))
+  const namespaces = new Set(incoming.records.filter(row => supportsMessage(row) || supportsObservation(row) || supportsContinuity(row) || supportsRecentMemory(row))
     .map(row => row.key.namespace));
   if (namespaces.size !== 1) throw Error('Expected exactly one writable source namespace');
   const namespace = [...namespaces][0];
@@ -82,8 +83,8 @@ async function readPlan(root, spaceId, source) {
     else if (latest?.operation === 'delete') status = 'deletion-conflict';
     else if (supportsMessage(row)) {
       status = latest ? 'immutable-message-conflict' : 'add-message';
-    } else if (supportsObservation(row) || supportsContinuity(row)) {
-      const requiresEvidence = supportsObservation(row) || row.kind !== 'vec-memory.role-note' ||
+    } else if (supportsObservation(row) || supportsContinuity(row) || supportsRecentMemory(row)) {
+      const requiresEvidence = supportsRecentMemory(row) ? row.kind === recentMemoryKind : supportsObservation(row) || row.kind !== 'vec-memory.role-note' ||
         row.payload?.sourceRefs?.length || row.payload?.dayKind === 'occurred';
       if (row.operation === 'put' && requiresEvidence && !evidenceIntact(row)) {
         status = 'missing-evidence-conflict';
@@ -91,7 +92,7 @@ async function readPlan(root, spaceId, source) {
         continue;
       }
       status = row.revision === (latest?.revision ?? 0) + 1 && (row.operation !== 'delete' || latest)
-        ? supportsObservation(row) ? 'add-observation' : 'add-continuity' : 'revision-gap-conflict';
+        ? supportsObservation(row) ? 'add-observation' : supportsRecentMemory(row) ? 'add-recent-memory' : 'add-continuity' : 'revision-gap-conflict';
     } else {
       status = row.operation === 'delete' || (row.kind === 'vec-memory.message' && row.operation !== 'put')
         ? 'unsupported-deletion-conflict' : 'retain';
@@ -108,7 +109,7 @@ async function readPlan(root, spaceId, source) {
   const acceptedMessages = new Set(decisions.filter(row => row.kind === 'vec-memory.message' &&
     ['duplicate', 'add-message'].includes(row.status)).map(identity));
   for (const {row,status} of additions) {
-    if (['add-observation','add-continuity'].includes(status) && row.operation === 'put' &&
+    if (['add-observation','add-continuity','add-recent-memory'].includes(status) && row.operation === 'put' &&
         (row.references ?? []).filter(ref => ref.relation === 'vec-memory.evidence')
           .some(ref => !acceptedMessages.has(identity({ key: ref.key, revision: ref.revision })))) {
       decisions.push({ key: row.key, kind: row.kind, revision: row.revision, status: 'missing-evidence-conflict' });
@@ -166,6 +167,7 @@ async function populate(staging, plan) {
     await engine.close();
   }
   await importContinuityRecords(staging,plan.additions.filter(item => item.status === 'add-continuity').map(item => item.row));
+  await importRecentMemory(staging,plan.additions.filter(item => item.status === 'add-recent-memory').map(item => item.row));
   const validator = createSpaceEngine({root:staging,maintenance:true});
   try {await validator.call('audit',{});} finally {await validator.close();}
   const input = path.join(staging, 'input');

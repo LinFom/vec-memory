@@ -31,6 +31,15 @@ else {
       console.log(`[vec-memory] standalone http://${host}:${runtime.server.address().port}/standalone.html`);
       if (localAdmin) console.log('[vec-memory] 免凭据模式（默认）：仅本机回环免凭据，非回环来源仍需凭据；用 --require-auth 关闭');
       if (agentManaged) stopWatching = watchAgentOwners(root, stop);
+      // [by:WorkBuddy] 2026-12-02 — 开机就预热，别等第一句话。
+      // 不预热的话「第一次召回」= 现读 782MB + 建词表，实测 55.7 秒；
+      // 而注入方只等 2600ms ⇒ 客户端每次重启后的第一轮注入都是空的（用户看到的是"它忘了我"）。
+      // 延迟 1.5 秒：先把启动日志和盘上其它初始化让过去，别在同一个 tick 里抢 IO。
+      void runtime.service.prewarm?.({ delayMs: 1500 }).then(result => {
+        const failed = (result?.spaces || []).filter(s => !s.ok);
+        console.log(`[vec-memory] 预热完成：${(result?.spaces || []).map(s => `${s.spaceId} ${s.ms}ms`).join('，') || '无空间'}`);
+        for (const s of failed) console.error(`[vec-memory] 预热失败 ${s.spaceId}：${s.error}`);
+      }).catch(error => console.error('[vec-memory] 预热异常：', error?.message || error));
     });
     process.once('SIGINT', stop); process.once('SIGTERM', stop);
   }
