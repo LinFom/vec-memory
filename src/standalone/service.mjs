@@ -1,3 +1,5 @@
+import { roleMemory } from './role-memory.mjs';
+import { syncWorkingState } from './working-state.mjs';
 import {unionGraphs} from '../core/graph-union.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -241,7 +243,7 @@ export function createService({ root, engineFactory = createSpaceEngine, localAd
           for (const spaceId of spaceIds) permit(latest, actor, spaceId, write);
         }
         const finish = value => ({ status: 200, body: { ok: true, ...value } });
-        if (parts[2] === 'version' && method === 'GET') return finish({ protocolVersion: 1, implementationVersion: IMPLEMENTATION_VERSION, capabilities: ['spaces', 'messages', 'entities', 'memories', 'observations', 'natural-recall', 'contextual-recall', 'recall', 'adoptions', 'jobs', 'sharing', 'subjects', 'discoveries', 'subject-revisions','backups','scenes','account-links','person-revisions','relationship-graph','relationship-revisions','relation-backfill','temporal-memory','role-notes','continuity-tasks','experience-memory','space-readiness','recent-memory'] });
+        if (parts[2] === 'version' && method === 'GET') return finish({ protocolVersion: 1, implementationVersion: IMPLEMENTATION_VERSION, capabilities: ['spaces', 'messages', 'entities', 'memories', 'observations', 'natural-recall', 'contextual-recall', 'recall', 'adoptions', 'jobs', 'sharing', 'subjects', 'discoveries', 'subject-revisions','backups','scenes','account-links','person-revisions','relationship-graph','relationship-revisions','relation-backfill','temporal-memory','role-notes','continuity-tasks','experience-memory','space-readiness','recent-memory','working-state','role-memory'] });
         if (parts[2] === 'admin') {
           if (!who.admin) throw new MemoryError('FORBIDDEN', 'Administrator credential required', 403);
           if (parts[3] === 'backups') {
@@ -368,6 +370,14 @@ export function createService({ root, engineFactory = createSpaceEngine, localAd
         }
         if (parts[2] !== 'spaces') throw new MemoryError('NOT_FOUND', 'Unknown route', 404);
         const sid = id(parts[3]), operation = parts[4];
+        if (['working-state', 'role-memory'].includes(operation) && method === 'POST' && parts.length === 5) {
+          if (who.anonymous) throw new MemoryError('UNAUTHENTICATED', 'Credential required', 401);
+          permit(access, who, sid, true);
+          if (operation === 'role-memory') return finish(roleMemory(path.join(root, 'spaces', sid, 'role-memory'), body, saveJson));
+          const file = path.join(root, 'spaces', sid, 'working-state.json');
+          // Synchronous read/merge/rename, with no worker or recall side effects.
+          return finish(syncWorkingState(read(file, null), body, value => saveJson(file, value)));
+        }
         if(operation==='graph'&&method==='POST') {
           if(!Array.isArray(body.sharedSpaceIds??[])||(body.sharedSpaceIds||[]).length>20)throw new MemoryError('INVALID_ARGUMENT','sharedSpaceIds must be an array (maximum 20)');
           const sources=[...new Set([sid,...(body.sharedSpaceIds||[])])];

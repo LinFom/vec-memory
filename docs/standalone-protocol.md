@@ -182,3 +182,15 @@ An index job may pass `reembedEvents:true`. Only blocked event vectors are re-em
 能力名为 `experience-memory`。在空间内 POST 到 `experiences` 写入，POST 到 `experiences/query` 查阅。请求带角色稳定编号 roleId 和来源 scope；写入需要空间写权限、operationId；修改带 id、expectedRevision。记录保留方法摘要、适用条件、任务关键词、结果和证据引用。新空间按需建立日志，旧空间直接兼容。独立服务按现有日志备份和恢复机制保存版本。
 
 taught 表示别人教过，tested 表示有一份已观察的试验及结果，verified 需两个不同执行编号、不同样本及结果。项目写入者为外部试验记录提供证明；QQ 适配器只签认当前会话中已完成验收的工单。message 引用由服务校验已接收的同场合用户原话。corrected 表示等待重验，withdrawn 表示撤回。普通查询默认限同角色同场合，portable 只对 verified 生效，跨场合只返回摘要、条件、编号和版本。自动查询在所有关键词均命中、且唯一匹配时返回一条。QQ 适配器的经验角色编号与自动取用开关分别配置，自动取用默认关闭。
+
+### Private working state
+
+POST /api/v1/spaces/{spaceId}/working-state requires an explicit owner or administrator credential, including on localhost. This is an exact snapshot read for the space, independent of recall, indexing and consolidation. Shared readers have no access. A space holds one global thought and up to 600 conversation slots keyed by account, room and persona digest. Use separate spaces for separate agents. Default backups exclude working-state.json unless includeRoleNotes is selected.
+
+Send an empty object for the initial read, or a known revision to skip an unchanged snapshot. Each optional updates entry contains key, at (epoch milliseconds), and value. The thought value is {text,at} or null. A conversation has up to three {topic,text,ids,at} summaries, with an empty array marking removal. Newer timestamps win per key. Seed writes only fill missing slots. Conversation slots expire after seven days. Returns revision and, if changed, slots.
+
+### Private chat lessons
+
+POST /api/v1/spaces/{spaceId}/role-memory accepts explicitly authenticated space owners and administrators. This optional collection only stores chat lessons. Memes, mood, affinity, relationship events and personal feelings remain outside this interface. Lessons are excluded from ordinary recall and default backups. Select includeRoleNotes to transfer them.
+
+Send {"action":"list"} for the collection manifest. Use action read with a lessons-group-<id> or lessons-private-<id> key for the original ordered rows. To replace a collection, send action replace with key, rows (up to 200) and expected (its revision or null for a new collection). Empty arrays preserve deletions. Revisions are SHA-256 hex of UTF-8 JSON.stringify(rows). Stale revisions return 409. Keep conflicting edits for explicit reconciliation.

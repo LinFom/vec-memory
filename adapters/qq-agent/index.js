@@ -1,7 +1,7 @@
 import { experienceTool, automaticExperience, verifiedExperience } from './experience.mjs';
 import { standaloneStartArgs } from './service-start.mjs';
 import { createProtocolBridge, scopeOf } from './protocol-v1.mjs?v=channel-names-20261105-3';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 // memory-vec — QQ-Agent 适配层入口（**新树 `refactor/` 版** · 0.32.2）
 //
 // ── 这一层是什么 ───────────────────────────────────────────────────────────
@@ -115,6 +115,16 @@ function adoptHost(ctx={}){for(const key of ['store','onebot','dataDir','cfg','c
 const v1TriggerEvidence = new Map();
 function protocolV1() { return mvCfg().protocolV1 === true; }
 export const providers = {
+  'memory.working-state': () => {
+    const bridge = v1Bridge;
+    if (!protocolV1() || !bridge) return null;
+    const { serviceBaseURL, spaceId } = mvCfg();
+    return {
+      scope: createHash('sha256').update(JSON.stringify([serviceBaseURL, spaceId])).digest('hex'),
+      sync: body => bridge.request('working-state', body, 'POST', 1500),
+      roles: body => bridge.request('role-memory', body, 'POST', 4000)
+    };
+  },
   'memory.verified-experience': (ref) => verifiedExperience(v1Bridge, mvCfg(), ref),
   'memory.vec': () => ({
     ok: true,
