@@ -59,6 +59,7 @@ const IMPORT_FLOOR = 15;
  * ⚠️ 新增这类文件要同步登名单，否则断言 ① 会把它当"漏 import"报红（这是故意的）。
  */
 const NODE_TEST_ONLY = new Map([
+  ['private-working-state.mjs', '使用 node:test 隔离临时空间，验证私有工作状态和聊天教学记录的访问权限与持久化'],
   ['natural-reminders.mjs', '自然日期、发言人归属、改期取消与重启后的原话过滤，node:test 管理真实隔离 worker'],
   ['recent-memory.mjs', '近期记忆 V1 链路、嵌入与可移植恢复，node:test 管理隔离空间和本机测试服务'],
   ['event-reembedding.mjs', '事件向量来源缺失与显式重嵌的真实 worker 及 HTTP 端点验证'],

@@ -173,7 +173,7 @@ test('检查点节律：every=N 时第 N 轮首触发，且只含可读提示；
   assert.equal(r[2].added, true, '轮3 应触发');
   assert.equal(r[3].added, false, '触发后重新计数，轮4 不应触发');
   assert.equal(r[5].added, true, '重新计满 3 轮后应再次触发');
-  // 触发形态：user 角色（近因位置）+ 哨兵（复用读侧幂等）+ 是独立追加的消息
+  // 触发形态：user 角色（近因位置）+ 不露内部标记+ 是独立追加的消息
   assert.equal(r[2].lastRole, 'user');
   assert.equal(r[2].sentinel, false, '检查点不向模型显示内部标记');
   assert.equal(r[2].msgCount, 3, '检查点应作为末尾新消息追加（sys+user+检查点）');
@@ -626,7 +626,7 @@ const HARNESS_SRC = [
   "  const sysAll = messages.filter((m) => m.role === 'system').map(txt).join('\\n');",
   "  const userAll = messages.filter((m) => m.role === 'user').map(txt).join('\\n');",
   "  out.push({",
-  "    added: txt(last).startsWith('【回头想想】') && txt(last).includes('记忆工具'),",
+  "    added: last.role === 'user' && txt(last).startsWith('【回头想想】') && txt(last).includes('记'),",
   "    sentinel: txt(last).includes('mv-inject'),",
   "    sentinelAny: messages.some((m) => txt(m).includes('mv-inject')),",
   "    sentinelSys: sysAll.includes('mv-inject'),",

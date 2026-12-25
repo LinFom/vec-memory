@@ -1,4 +1,4 @@
-# LinFun QQ Agent 记忆插件 0.35.0
+# LinFun QQ Agent 记忆插件 0.36.0
 
 将本目录放入兼容宿主的 `plugins/memory-vec/`，在宿主中启用插件。先启动记忆服务并创建项目和空间。在插件设置中启用 `protocolV1`，填写 `serviceBaseURL`（例如 http://127.0.0.1:8091）、`spaceId` 和项目凭据 `serviceToken`。端口以服务启动输出为准。
 
