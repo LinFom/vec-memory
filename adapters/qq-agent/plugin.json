@@ -9,6 +9,7 @@
   "enabledByDefault": false,
   "entry": "index.js",
   "capabilities": [
+    "memory.learning-turn",
     "memory.vec",
     "memory.working-state",
     "memory.verified-experience"
@@ -36,6 +37,7 @@
     "file": "settings-ui.js"
   },
   "settings": {
+    "experienceLearningChats": "",
     "experienceRoleId": "",
     "experienceAutomatic": false,
     "autoIndexEnabled": false,
@@ -100,6 +102,7 @@
     "managementOrigins": []
   },
   "configSchema": {
+    "experienceLearningChats": { "type": "string", "label": "自主经验学习（测试版）", "description": "填写经验角色编号后，用逗号分隔 group:群号 或 private:QQ号。仅在原聊天试用，可能误判或漏判。留空关闭。" },
     "experienceRoleId": { "type": "string", "label": "经验角色编号", "description": "为这只猫设置稳定的编号。修改编号会切换经验记录的归属。" },
     "experienceAutomatic": { "type": "boolean", "label": "任务需要时取一条已验证经验" },
     "recallPolicyMode": {

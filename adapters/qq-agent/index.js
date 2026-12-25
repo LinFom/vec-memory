@@ -1,3 +1,4 @@
+import { learningTurn } from './learning.mjs';
 import { experienceTool, automaticExperience, verifiedExperience } from './experience.mjs';
 import { standaloneStartArgs } from './service-start.mjs';
 import { createProtocolBridge, scopeOf } from './protocol-v1.mjs?v=channel-names-20261105-3';
@@ -115,6 +116,7 @@ function adoptHost(ctx={}){for(const key of ['store','onebot','dataDir','cfg','c
 const v1TriggerEvidence = new Map();
 function protocolV1() { return mvCfg().protocolV1 === true; }
 export const providers = {
+  'memory.learning-turn': ctx => protocolV1() ? learningTurn(v1Bridge, mvCfg(), ctx, diag) : null,
   'memory.working-state': () => {
     const bridge = v1Bridge;
     if (!protocolV1() || !bridge) return null;

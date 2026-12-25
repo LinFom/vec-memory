@@ -57,6 +57,22 @@ export function createProtocolBridge({config,dataDir,fetcher=(...args)=>fetch(..
     }finally{clearTimeout(timer);controllers.delete(ac);}
   }
   let featureCache=null;
+  async function syncEvidence(messages) {
+    const ids = [];
+    for (let offset = 0; offset < messages.length; offset += 100) {
+      const batch = messages.slice(offset, offset + 100);
+      const result = await request('messages', { messages: batch }, 'POST', 15000);
+      const receipts = new Map((result.results || []).map(row => [row.messageId, row]));
+      for (const { messageId } of batch) {
+        const receipt = receipts.get(messageId);
+        if (receipt?.status !== 'accepted' && receipt?.status !== 'duplicate') {
+          throw Error(`用户原话同步未确认（${receipt?.code || receipt?.status || '缺少回执'}）`);
+        }
+        ids.push(messageId);
+      }
+    }
+    return ids;
+  }
   async function supports(feature) {
     if(stopped)return false;
     if(!featureCache||featureCache.until<Date.now()){
@@ -279,5 +295,5 @@ export function createProtocolBridge({config,dataDir,fetcher=(...args)=>fetch(..
     }).finally(()=>{syncing=null;});
     return syncing;
   }
-  return {request,supports,enqueue,flush,sync,status:()=>({pending:state.queue.length,lastError:state.lastError,droppedTerminal:state.droppedTerminal||0,reminderCapture:{...(state.reminderCapture||{})},lastTerminal:state.lastTerminal??null,cursors:{...state.cursors},channelNames:{...(state.channelNames||{})},channelSyncAt:state.channelSyncAt??null,channelSyncError:state.channelSyncError??null}),stop(){stopped=true;for(const ac of controllers)ac.abort();}};
+  return {request,supports,syncEvidence,enqueue,flush,sync,status:()=>({pending:state.queue.length,lastError:state.lastError,droppedTerminal:state.droppedTerminal||0,reminderCapture:{...(state.reminderCapture||{})},lastTerminal:state.lastTerminal??null,cursors:{...state.cursors},channelNames:{...(state.channelNames||{})},channelSyncAt:state.channelSyncAt??null,channelSyncError:state.channelSyncError??null}),stop(){stopped=true;for(const ac of controllers)ac.abort();}};
 }
